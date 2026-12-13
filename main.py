@@ -1,6 +1,7 @@
 
 import os
 import requests
+import hashlib
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
@@ -89,6 +90,25 @@ def ebay_notification():
     return jsonify({"sent": False}), 502
 
 if __name__ == "__main__":
+    
+@app.route("/ebay-account-deletion", methods=["GET", "POST"])
+def ebay_account_deletion():
+    if request.method == "GET":
+        challenge_code = request.args.get("challenge_code")
+        verification_token = os.environ.get("EBAY_VERIFICATION_TOKEN")
+        endpoint = "https://chasseur-de-pepites.onrender.com/ebay-account-deletion"
+
+        if not challenge_code or not verification_token:
+            return jsonify({"error": "Configuration manquante"}), 400
+
+        challenge_response = hashlib.sha256(
+            (challenge_code + verification_token + endpoint).encode("utf-8")
+        ).hexdigest()
+
+        return jsonify({"challengeResponse": challenge_response})
+
+    return "", 200
+
     app.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 10000))
