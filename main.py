@@ -1,3 +1,4 @@
+
 import os
 import requests
 from flask import Flask, request, jsonify
@@ -8,21 +9,30 @@ app = Flask(__name__)
 def accueil():
     return "Chasseur de Pepites : en ligne !"
 
-@app.route("/test-telegram")
-def test_telegram():
+def envoyer_telegram(message):
     token = os.environ.get("TELEGRAM_TOKEN")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
 
     if not token or not chat_id:
-        return "Configuration Telegram manquante."
+        return False
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    response = requests.post(url, data={
-        "chat_id": chat_id,
-        "text": "🚀 Chasseur de Pepites opérationnel !"
-    })
 
-    return "Message envoyé !" if response.ok else "Erreur Telegram."
+    try:
+        response = requests.post(
+            url,
+            data={"chat_id": chat_id, "text": message},
+            timeout=15
+        )
+        return response.ok
+    except requests.RequestException:
+        return False
+
+@app.route("/test-telegram")
+def test_telegram():
+    if envoyer_telegram("🚀 Chasseur de Pepites opérationnel !"):
+        return "Message envoyé !"
+    return "Erreur Telegram."
 
 @app.route("/ebay-notification", methods=["POST"])
 def ebay_notification():
@@ -33,24 +43,23 @@ def ebay_notification():
 
     data = request.get_json(silent=True) or request.form
 
-    titre = data.get("title", "Nouvelle annonce eBay")
+    titre = data.get("title", "Nouvelle annonce")
     texte = data.get("text", "")
+    source = data.get("source", "Annonce")
 
-    message = f"🔎 ALERTE EBAY\n{titre}\n{texte}"
+    message = (
+        f"🔎 ALERTE {str(source).upper()}\n"
+        f"{titre}\n"
+        f"{texte}"
+    )
 
-    token = os.environ.get("TELEGRAM_TOKEN")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
+    if envoyer_telegram(message):
+        return jsonify({"sent": True}), 200
 
-    if not token or not chat_id:
-        return jsonify({"error": "Telegram non configuré"}), 500
-
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    response = requests.post(url, data={
-        "chat_id": chat_id,
-        "text": message
-    })
-
-    return jsonify({"sent": response.ok}), 200 if response.ok else 502
+    return jsonify({"sent": False}), 502
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 10000))
+    )
