@@ -90,7 +90,10 @@ def ebay_notification():
     return jsonify({"sent": False}), 502
 
 if __name__ == "__main__":
-    
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 10000))
+    )    
 @app.route("/ebay-account-deletion", methods=["GET", "POST"])
 def ebay_account_deletion():
     if request.method == "GET":
