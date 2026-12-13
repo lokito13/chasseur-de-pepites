@@ -29,21 +29,20 @@ def envoyer_telegram(message):
     except requests.RequestException:
         return False
 
-@app.route("/test-ebay")
-def test_ebay():
+def obtenir_jeton_ebay():
     client_id = os.environ.get("EBAY_CLIENT_ID")
     client_secret = os.environ.get("EBAY_CLIENT_SECRET")
 
     if not client_id or not client_secret:
-        return "Clés eBay manquantes dans Render."
-
-    url = "https://api.ebay.com/identity/v1/oauth2/token"
+        return None, "Clés eBay manquantes."
 
     try:
         response = requests.post(
-            url,
+            "https://api.ebay.com/identity/v1/oauth2/token",
             auth=(client_id, client_secret),
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded"
+            },
             data={
                 "grant_type": "client_credentials",
                 "scope": "https://api.ebay.com/oauth/api_scope"
@@ -52,12 +51,75 @@ def test_ebay():
         )
 
         if response.ok:
-            return "Connexion eBay réussie ! Jeton d'accès obtenu."
+            return response.json().get("access_token"), None
 
-        return f"Échec de connexion eBay. Code : {response.status_code}"
+        return None, f"Erreur OAuth : {response.status_code}"
 
     except requests.RequestException:
-        return "Impossible de joindre eBay pour le moment."
+        return None, "Impossible de joindre eBay."
+
+@app.route("/test-ebay")
+def test_ebay():
+    token, erreur = obtenir_jeton_ebay()
+
+    if token:
+        return "Connexion eBay réussie ! Jeton d'accès obtenu."
+
+    return erreur
+
+@app.route("/test-ebay-search")
+def test_ebay_search():
+    token, erreur = obtenir_jeton_ebay()
+
+    if not token:
+        return erreur
+
+    try:
+        response = requests.get(
+            "https://api.ebay.com/buy/browse/v1/item_summary/search",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-EBAY-C-MARKETPLACE-ID": "EBAY_FR"
+            },
+            params={
+                "q": "Omega",
+                "limit": 5
+            },
+            timeout=20
+        )
+
+        if not response.ok:
+            return (
+                f"Recherche eBay refusée. "
+                f"Code : {response.status_code}. "
+                f"Réponse : {response.text[:500]}"
+            )
+
+        data = response.json()
+        items = data.get("itemSummaries", [])
+
+        if not items:
+            return "Recherche réussie, mais aucune annonce trouvée."
+
+        resultats = []
+
+        for item in items:
+            prix = item.get("price", {})
+            resultats.append({
+                "titre": item.get("title"),
+                "prix": prix.get("value"),
+                "devise": prix.get("currency"),
+                "lien": item.get("itemWebUrl")
+            })
+
+        return jsonify({
+            "recherche": "Omega",
+            "nombre_resultats": len(resultats),
+            "annonces": resultats
+        })
+
+    except requests.RequestException:
+        return "Erreur pendant la recherche eBay."
 
 @app.route("/test-telegram")
 def test_telegram():
@@ -89,17 +151,15 @@ def ebay_notification():
 
     return jsonify({"sent": False}), 502
 
-if __name__ == "__main__":
-    app.run(
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT", 10000))
-    )    
 @app.route("/ebay-account-deletion", methods=["GET", "POST"])
 def ebay_account_deletion():
     if request.method == "GET":
         challenge_code = request.args.get("challenge_code")
         verification_token = os.environ.get("EBAY_VERIFICATION_TOKEN")
-        endpoint = "https://chasseur-de-pepites.onrender.com/ebay-account-deletion"
+        endpoint = (
+            "https://chasseur-de-pepites.onrender.com"
+            "/ebay-account-deletion"
+        )
 
         if not challenge_code or not verification_token:
             return jsonify({"error": "Configuration manquante"}), 400
@@ -112,6 +172,7 @@ def ebay_account_deletion():
 
     return "", 200
 
+if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 10000))
