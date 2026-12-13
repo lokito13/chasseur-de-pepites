@@ -28,6 +28,36 @@ def envoyer_telegram(message):
     except requests.RequestException:
         return False
 
+@app.route("/test-ebay")
+def test_ebay():
+    client_id = os.environ.get("EBAY_CLIENT_ID")
+    client_secret = os.environ.get("EBAY_CLIENT_SECRET")
+
+    if not client_id or not client_secret:
+        return "Clés eBay manquantes dans Render."
+
+    url = "https://api.ebay.com/identity/v1/oauth2/token"
+
+    try:
+        response = requests.post(
+            url,
+            auth=(client_id, client_secret),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            data={
+                "grant_type": "client_credentials",
+                "scope": "https://api.ebay.com/oauth/api_scope"
+            },
+            timeout=20
+        )
+
+        if response.ok:
+            return "Connexion eBay réussie ! Jeton d'accès obtenu."
+
+        return f"Échec de connexion eBay. Code : {response.status_code}"
+
+    except requests.RequestException:
+        return "Impossible de joindre eBay pour le moment."
+
 @app.route("/test-telegram")
 def test_telegram():
     if envoyer_telegram("🚀 Chasseur de Pepites opérationnel !"):
