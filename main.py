@@ -173,8 +173,11 @@ def ebay_account_deletion():
     return "", 200
 
 if __name__ == "__main__":
-    
-@app.route("/test-montres")
+        app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 10000))
+        )
+    @app.route("/test-montres")
 def test_montres():
     token, erreur = obtenir_jeton_ebay()
 
