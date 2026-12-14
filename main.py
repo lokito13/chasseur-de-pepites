@@ -370,9 +370,39 @@ MOTS_INUTILES = {
 }
 
 EXCLUSIONS_ANNONCES = [
-    "bracelet seul", "boite seule", "boîte seule", "pièce détachée",
-    "parts only", "mouvement seul", "cadran seul", "livre seul"
+    "bracelet seul", "bracelet cuir", "bracelet montre", "bracelet de montre",
+    "boucle ardillon", "boucle seule", "boite seule", "boîte seule",
+    "pièce détachée", "parts only", "mouvement seul", "cadran seul",
+    "livre seul", "notice seule", "publicité seule", "boitier seul",
+    "boîtier seul", "verre seul", "aiguilles seules", "lot de pièces"
 ]
+
+MOTS_CLES_CATEGORIES = {
+    "Montres": ["montre", "montres", "watch", "gousset", "chronographe"],
+    "Argenterie": ["argenterie", "christofle", "ménagère", "menagere", "couverts", "metal argenté", "métal argenté", "silver"],
+    "Antiquités": ["ancien", "ancienne", "antique", "bronze", "cristal", "baccarat", "daum", "céramique", "ceramique", "porcelaine", "objet"],
+    "Jouets": ["jouet", "lego", "figurine", "playmobil", "mattel", "dinky", "majorette", "tintin", "poupée", "poupee"],
+    "Tableaux": ["tableau", "peinture", "lithographie", "sérigraphie", "serigraphie", "gravure", "toile", "aquarelle"],
+    "Collections": ["pièce", "piece", "monnaie", "médaille", "medaille", "collection", "timbre", "carte", "insigne", "jeton"]
+}
+
+EXCLUSIONS_PAR_CATEGORIE = {
+    "Montres": ["bracelet", "strap", "boucle", "cadran seul", "mouvement seul", "boitier seul", "boîtier seul", "pièce détachée", "pieces detachees"],
+    "Argenterie": ["cuillère doseuse seule", "cuillere doseuse seule", "pochette", "emballage", "reproduction"],
+    "Jouets": ["boite vide", "boîte vide", "notice seule", "emballage vide", "pièce détachée", "pieces detachees"],
+    "Tableaux": ["cadre seul", "reproduction poster", "affiche moderne", "impression numérique"],
+    "Collections": ["album vide", "classeur vide", "reproduction", "copie"]
+}
+
+
+def annonce_adaptee_categorie(titre, categorie):
+    titre = titre.lower()
+    if any(mot in titre for mot in EXCLUSIONS_ANNONCES):
+        return False
+    if any(mot in titre for mot in EXCLUSIONS_PAR_CATEGORIE.get(categorie, [])):
+        return False
+    mots = MOTS_CLES_CATEGORIES.get(categorie, [])
+    return any(mot in titre for mot in mots)
 
 
 def mots_utiles(titre):
@@ -424,10 +454,20 @@ def extraire_prix_vente(vente):
 
 def analyser_annonce(annonce):
     mots = mots_utiles(annonce["titre"])
-    recherche = " ".join(mots[:3])
+    # Recherche CompsAPI ciblée : on évite les termes génériques et les accessoires.
+    mots_categorie = {
+        "Montres": "montre",
+        "Argenterie": "argenterie",
+        "Antiquités": "objet ancien",
+        "Jouets": "jouet ancien",
+        "Tableaux": "tableau",
+        "Collections": "objet collection"
+    }
+    termes = [mot for mot in mots if mot not in {"bracelet", "cuir", "boucle", "ardillon"}]
+    recherche = " ".join(([mots_categorie.get(annonce["categorie"], "objet")] + termes[:3])).strip()
 
     if not recherche:
-        recherche = annonce["titre"][:60]
+        recherche = mots_categorie.get(annonce["categorie"], annonce["titre"][:60])
 
     ventes = rechercher_ventes_terminees(recherche) or []
     comparables = []
@@ -530,7 +570,7 @@ def lancer_chasse():
                 if not identifiant or identifiant in deja_vues:
                     continue
 
-                if any(mot in titre.lower() for mot in EXCLUSIONS_ANNONCES):
+                if not annonce_adaptee_categorie(titre, categorie):
                     continue
 
                 prix = item.get("price", {})
