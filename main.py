@@ -227,6 +227,7 @@ def test_montres():
                     "prix": prix.get("value"),
                     "etat": item.get("condition"),
 "livraison": item.get("shippingOptions", [{}])[0].get("shippingCost", {}).get("value", "0"),
+                    "cout_total": round(float(prix.get("value", 0)) + float(item.get("shippingOptions", [{}])[0].get("shippingCost", {}).get("value", "0")), 2),
                     "devise": prix.get("currency"),
                     "lien": item.get("itemWebUrl")
                 })
