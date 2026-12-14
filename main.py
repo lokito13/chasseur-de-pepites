@@ -354,7 +354,14 @@ def test_calcul():
     resultat = calculer_rentabilite(25, 100, 12, 3)
     return jsonify(resultat)
 
+@app.route("/test-analyse")
+def test_analyse():
+    ventes = rechercher_ventes_terminees("Seiko montre quartz vintage")
 
+    return jsonify({
+        "nombre_ventes": len(ventes) if ventes else 0,
+        "ventes": ventes or []
+    })
 if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
