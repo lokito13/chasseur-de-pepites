@@ -264,6 +264,7 @@ def test_compsapi():
 
     return reponse.text, reponse.status_code
 
+
 @app.route("/test-ventes")
 def test_ventes():
     cle = os.environ.get("COMPSAPI_KEY")
@@ -284,7 +285,11 @@ def test_ventes():
         },
         timeout=30
     )
-        data = reponse.json()
+
+    if reponse.status_code != 200:
+        return reponse.text, reponse.status_code
+
+    data = reponse.json()
 
     exclusions_ventes = [
         "bracelet", "strap", "sangle",
@@ -292,7 +297,7 @@ def test_ventes():
         "mouvement seul"
     ]
 
- data["items"] = [
+    data["items"] = [
         item for item in data.get("items", [])
         if not any(
             mot in item.get("title", "").lower()
@@ -303,6 +308,7 @@ def test_ventes():
     data["count"] = len(data["items"])
 
     return jsonify(data), reponse.status_code
+
 
 if __name__ == "__main__":
     app.run(
