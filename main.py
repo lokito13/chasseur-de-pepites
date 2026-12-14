@@ -193,7 +193,7 @@ def test_montres():
     "livre", "publicite", "depliant", "dépliant", "brochure",
     "etui", "étui", "coffret",
     "rangement", "catalogue",
-    "cadran seul", "mouvement seul"    "facture", "aiguilles", "hands",
+    "cadran seul", "mouvement seul" ,  "facture", "aiguilles", "hands",
     "pièce détachée"
 ]
 
