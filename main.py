@@ -13,7 +13,35 @@ def calculer_rentabilite(cout_achat, prix_revente, frais_vente=0, autres_frais=0
         "multiple": round(multiple, 2),
         "objectif_x4": multiple >= 4,
         "benefice_net": round(benefice, 2)
-    }
+    }def rechercher_ventes_terminees(recherche):
+    cle = os.environ.get("COMPSAPI_KEY")
+
+    if not cle:
+        return None
+
+    try:
+        reponse = requests.get(
+            "https://api.compsapi.com/v1/sold",
+            headers={"X-API-Key": cle},
+            params={
+                "q": recherche,
+                "days": 1095,
+                "site": "FR",
+                "native_price": 1,
+                "best_offer": 1,
+                "size": 10
+            },
+            timeout=30
+        )
+
+        if reponse.status_code != 200:
+            return None
+
+        data = reponse.json()
+        return data.get("items", [])
+
+    except requests.RequestException:
+        return None
 
 @app.route("/")
 def accueil():
