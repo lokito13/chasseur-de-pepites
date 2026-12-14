@@ -225,6 +225,8 @@ def test_montres():
                     "marque_recherchee": recherche,
                     "titre": titre,
                     "prix": prix.get("value"),
+                    "etat": item.get("condition"),
+"livraison": item.get("shippingOptions", [{}])[0].get("shippingCost", {}).get("value", "0"),
                     "devise": prix.get("currency"),
                     "lien": item.get("itemWebUrl")
                 })
