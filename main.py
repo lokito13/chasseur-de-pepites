@@ -356,8 +356,11 @@ def test_calcul():
 
 @app.route("/test-analyse")
 def test_analyse():
-    ventes = rechercher_ventes_terminees("Seiko 5Y91 5030")
+    
+ventes = rechercher_ventes_terminees("Seiko 5Y91 5030")
 
+if not ventes:
+    ventes = rechercher_ventes_terminees("Seiko montre quartz vintage")
     return jsonify({
         "nombre_ventes": len(ventes) if ventes else 0,
         "ventes": ventes or []
