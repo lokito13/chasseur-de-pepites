@@ -2,7 +2,77 @@ import os
 import hashlib
 import requests
 from flask import Flask, request, jsonify
-from moteur import analyser, score, accessoire, normaliser
+import re
+import unicodedata
+import statistics
+import math
+import os
+
+
+def normaliser(t):
+    return ' '.join(re.findall(r'[a-z0-9]+', unicodedata.normalize('NFKD', str(t).lower()).encode('ascii','ignore').decode()))
+
+STOP = set('montre watch vintage ancien ancienne homme femme objet rare lot collection occasion pour avec sans the and jouet original retro figurine personnage de la le les des du et en un une sur bon etat neuf neuve doccas tableau'.split())
+MARQUES = set('omega longines tissot seiko lip zenith cartier breitling rado timex rolex'.split())
+
+def mots(t):
+    return list(dict.fromkeys(x for x in normaliser(t).split() if len(x)>1 and x not in STOP))
+
+def reference(t):
+    for m in re.finditer(r'(?=\b([A-Z0-9]{3,5})[- ]([A-Z0-9]{4,5})\b)', str(t).upper()):
+        if all(any(c.isdigit() for c in g) for g in m.groups()):
+            return '-'.join(m.groups())
+    m = re.search(r'\b(?:ref(?:erence)?\.?\s*)([0-9][0-9.]{3,}[A-Z0-9]*)', str(t), re.I)
+    return m.group(1).upper() if m else None
+
+def marque(t):
+    return set(normaliser(t).split()) & MARQUES
+
+def accessoire(t):
+    n = normaliser(t)
+    return bool(re.search(r'\b(bracelet seul|bracelet pour|bracelet de montre|bracelet montre|bracelet cuir|watch band|strap|boucle seule|cadran seul|mouvement seul|boitier seul|parts|piece detachee|facture|catalogue|boite vide)\b', n))
+
+def risque(t):
+    return bool(re.search(r'\b(hs|pour pieces|non test[eé]|a reparer|ne fonctionne pas|incomplet|replica|reproduction|defectueux|broken|not working)\b', normaliser(t)))
+
+def score(a):
+    t=a['titre']; c=a['cout_total']
+    return 12*bool(reference(t))+5*bool(marque(t))+min(len(mots(t)),5)+4*(c<=30)-4*(a['livraison']>c*.45)-5*risque(t)
+
+def analyser(a, rechercher):
+    t=a['titre']; cat=a['categorie']; ref=reference(t); brands=marque(t)
+    termes=mots(t)
+    q=' '.join(sorted(brands)+[ref]) if ref and brands else ' '.join(termes[:5])
+    q=q or t[:80]
+    ventes=rechercher(q)
+    vus=set(); fiables=[]; estimes=[]
+    for v in ventes or []:
+        ident=v.get('item_id')
+        if not ident or ident in vus: continue
+        vus.add(ident)
+        tv=v.get('title','')
+        if accessoire(tv) or risque(tv)!=risque(t): continue
+        if cat=='Montres' and brands and marque(tv)!=brands: continue
+        if ref:
+            if reference(tv)!=ref: continue
+        else:
+            commun=set(termes)&set(mots(tv))
+            if len(commun)<3 or len(commun)/max(len(termes),1)<.65: continue
+        if v.get('native_currency')!='EUR': continue
+        try: p=float(v.get('native_price'))
+        except (ValueError,TypeError): continue
+        if not math.isfinite(p) or p<=0: continue
+        (estimes if v.get('native_price_estimated') is not False else fiables).append(p)
+    prix=statistics.median(fiables or estimes) if fiables or estimes else None
+    cout=a['cout_total']; multiple=prix/cout if prix is not None and cout>0 else None
+    # Une correspondance textuelle seule ne confirme ni authenticite ni etat.
+    confirme=bool(cat=='Montres' and ref and brands and len(fiables)>=3 and multiple is not None and multiple>=4 and not risque(t) and not accessoire(t))
+    try:
+        taux=float(os.environ['FRAIS_VENTE_TAUX']); frais=float(os.environ.get('AUTRES_FRAIS','0'))
+        net=round(prix-cout-prix*taux/100-frais,2) if prix is not None else None
+    except (KeyError,ValueError): net=None
+    return dict(titre=t,categorie=cat,prix_achat=a['prix'],livraison=a['livraison'],cout_total=cout,recherche_comps=q,nombre_comparables=len(fiables)+len(estimes),comparables_prix_non_estimes=len(fiables),comparables_prix_estimes=len(estimes),erreur_compsapi=ventes is None,prix_revente_median=round(prix,2) if prix is not None else None,multiple=round(multiple,2) if multiple is not None else None,benefice_net_estime=net,classement='À saisir' if confirme else 'Opportunité à étudier',verification_manuelle_requise=True,lien=a['lien'])
+
 
 app = Flask(__name__)
 URL = 'https://api.ebay.com/buy/browse/v1/item_summary/search'
@@ -36,7 +106,7 @@ def obtenir_jeton_ebay():
 
 def recherche_ebay(token,q,limit=10):
     try:
-        r=requests.get(URL,headers={'Authorization':f'Bearer {token}','X-EBAY-C-MARKETPLACE-ID':'EBAY_FR'},params={'q':q,'limit':limit,'filter':'buyingOptions:{FIXED_PRICE}'},timeout=8)
+        r=requests.get(URL,headers={'Authorization':f'Bearer {token}','X-EBAY-C-MARKETPLACE-ID':'EBAY_FR'},params={'q':q,'limit':limit,'filter':'buyingOptions:{FIXED_PRICE}','sort':'newlyListed'},timeout=8)
         return r.json().get('itemSummaries',[]) if r.ok else None
     except (requests.RequestException,ValueError): return None
 
@@ -100,18 +170,22 @@ def test_analyse():
     if v is None: return jsonify(erreur='CompsAPI indisponible'),502
     return jsonify(nombre_ventes=len(v),recherche_large=False,ventes=v)
 
-RECHERCHES=[('Montres','Omega Longines Tissot Seiko montre vintage'),('Argenterie','Christofle ménagère métal argenté argenterie'),('Antiquités','objet ancien bronze cristal baccarat'),('Jouets','Lego vintage jouet ancien figurine'),('Tableaux','tableau ancien peinture signé lithographie'),('Collections','pièce monnaie objet collection vintage')]
+RECHERCHES=[('Montres','(Omega,Longines,Tissot,Seiko,Lip,Zenith,Cartier) montre'),('Montres','montre gousset ancienne'),('Argenterie','(Christofle,argenterie,menagere)'),('Antiquités','(bronze,Baccarat,Daum,cristal)'),('Jouets','(Lego,Dinky,Playmobil,Majorette)'),('Tableaux','(lithographie,peinture,aquarelle) signé'),('Collections','(monnaie,medaille,insigne) ancien')]
+
 CLES={'Montres':'montre watch gousset chronographe omega seiko tissot longines','Argenterie':'argenterie christofle menagere couverts argent silver','Antiquités':'bronze cristal baccarat daum ceramique porcelaine','Jouets':'jouet lego figurine playmobil mattel dinky majorette tintin poupee','Tableaux':'tableau peinture lithographie serigraphie gravure toile aquarelle','Collections':'piece monnaie medaille collection timbre carte insigne jeton'}
+
+CACHE_ANALYSES = {}
 
 def convertir(i,cat):
     titre=i.get('title',''); lien=i.get('itemWebUrl'); mots=set(normaliser(titre).split())
+    if cat=='Montres' and re.search(r'^(?:bracelet|boucle|cadran|mouvement|boitier|verre|watch strap|watch band)\b',normaliser(titre)): return None
     if not lien or accessoire(titre) or not mots.intersection(CLES[cat].split()): return None
     if i.get('buyingOptions') and 'FIXED_PRICE' not in i['buyingOptions']: return None
     p=i.get('price',{}); s=(i.get('shippingOptions') or [{}])[0].get('shippingCost',{})
     if p.get('currency')!='EUR' or s.get('currency')!='EUR': return None
     try: prix=float(p['value']); livraison=float(s['value'])
     except (KeyError,ValueError,TypeError): return None
-    if prix<=0 or livraison<0: return None
+    if not math.isfinite(prix) or not math.isfinite(livraison) or prix<=0 or livraison<0: return None
     return dict(titre=titre,categorie=cat,prix=prix,livraison=livraison,cout_total=round(prix+livraison,2),lien=lien,etat=i.get('condition'))
 
 @app.route('/test-montres')
@@ -132,19 +206,24 @@ def lancer_chasse():
     if not t: return jsonify(erreur=e),502
     annonces=[]; vus=set(); erreurs=[]
     for cat,q in RECHERCHES:
-        items=recherche_ebay(t,q)
+        items=recherche_ebay(t,q,30)
         if items is None: erreurs.append(cat); continue
         for i in items:
             ident=i.get('itemId') or i.get('itemWebUrl')
             if not ident or ident in vus: continue
             a=convertir(i,cat)
-            if a: annonces.append(a); vus.add(ident)
+            if a: a["identifiant"]=ident; annonces.append(a); vus.add(ident)
     meilleures={}
     for a in annonces:
         cat=a['categorie']
+        if a['identifiant'] in CACHE_ANALYSES: continue
         if cat not in meilleures or score(a)>score(meilleures[cat]): meilleures[cat]=a
     selection=sorted(meilleures.values(),key=score,reverse=True)[:3]
-    analyses=[analyser(a,rechercher_ventes_terminees) for a in selection]
+    analyses=[]
+    for a in selection:
+        resultat=analyser(a,rechercher_ventes_terminees)
+        analyses.append(resultat)
+        if not resultat['erreur_compsapi']: CACHE_ANALYSES[a['identifiant']]=True
     bons=[a for a in analyses if a['classement']=='À saisir']
     autres=[a for a in analyses if a['classement']!='À saisir']
     lignes=['🔎 CHASSEUR DE PÉPITES — vérification manuelle nécessaire']
@@ -152,6 +231,6 @@ def lancer_chasse():
         m=a['multiple']; ratio=f'x{m}' if m is not None else 'inconnu'
         lignes.append(f"\n{a['classement']} - {a['categorie']}\n{a['titre'][:90]}\nAchat : {a['cout_total']} €\nComparables : {a['nombre_comparables']}\nMultiple : {ratio}\n{a['lien']}")
     ok=envoyer_telegram('\n'.join(lignes)) if analyses else False
-    return jsonify(version='moteur-v2',annonces_trouvees=len(annonces),categories_representees=len(meilleures),annonces_analysees=len(analyses),requetes_compsapi_max=3,a_saisir=bons,opportunites_a_etudier=autres,erreurs_ebay=erreurs,telegram_envoye=ok)
+    return jsonify(version='moteur-v3',annonces_trouvees=len(annonces),categories_representees=len(set(a["categorie"] for a in annonces)),annonces_analysees=len(analyses),requetes_compsapi_max=3,a_saisir=bons,opportunites_a_etudier=autres,erreurs_ebay=erreurs,telegram_envoye=ok)
 
 if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.getenv('PORT','10000')))
