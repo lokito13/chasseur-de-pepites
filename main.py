@@ -14,8 +14,9 @@ def calculer_rentabilite(cout_achat, prix_revente, frais_vente=0, autres_frais=0
         "objectif_x4": multiple >= 4,
         "benefice_net": round(benefice, 2)
     }
-    
-    def rechercher_ventes_terminees(recherche):
+
+
+def rechercher_ventes_terminees(recherche):
     cle = os.environ.get("COMPSAPI_KEY")
 
     if not cle:
@@ -24,6 +25,7 @@ def calculer_rentabilite(cout_achat, prix_revente, frais_vente=0, autres_frais=0
     try:
         reponse = requests.get(
             "https://api.compsapi.com/v1/sold",
+            headers={"X-API-Key": cle},
             headers={"X-API-Key": cle},
             params={
                 "q": recherche,
