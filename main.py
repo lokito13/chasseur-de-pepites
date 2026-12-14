@@ -13,7 +13,9 @@ def calculer_rentabilite(cout_achat, prix_revente, frais_vente=0, autres_frais=0
         "multiple": round(multiple, 2),
         "objectif_x4": multiple >= 4,
         "benefice_net": round(benefice, 2)
-    }def rechercher_ventes_terminees(recherche):
+    }
+    
+    def rechercher_ventes_terminees(recherche):
     cle = os.environ.get("COMPSAPI_KEY")
 
     if not cle:
