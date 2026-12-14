@@ -241,7 +241,6 @@ def test_montres():
     })
 
 
-if __name__ == "__main__":
     @app.route("/test-compsapi")
 def test_compsapi():
     key = os.environ.get("COMPSAPI_KEY")
