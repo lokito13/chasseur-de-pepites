@@ -200,37 +200,101 @@ def test_montres():
     a=sorted(a,key=lambda x:x['cout_total'])[:10]
     return jsonify(nombre_annonces=len(a),annonces=a)
 
+
+# Catalogue de références précises, sans prix inventés.
+CATALOGUE = [
+    ("Seiko","7T92-0BB0"), ("Seiko","7T34-6A00"),
+    ("Seiko","H557-517A"), ("Seiko","0903-8120"),
+    ("Seiko","7N00-5C20"), ("Seiko","5E61-5A10"),
+    ("Omega","166.010"), ("Omega","168.005"),
+    ("Omega","14700"), ("Omega","196.0267"),
+]
+import threading
+import time
+VERROU = threading.Lock()
+VALEURS = {}
+ALERTES = set()
+
+def identique(titre, brand, ref):
+    n = normaliser(titre)
+    return (brand.lower() in n.split()
+            and (' '+normaliser(ref)+' ') in (' '+n+' ')
+            and not accessoire(titre) and not risque(titre)
+            and not re.search(r'^(bracelet|cadran|mouvement|boitier|verre|boucle)\b',n))
+
+def valeur_reference(brand, ref):
+    q = brand + ' ' + ref
+    ventes = rechercher_ventes_terminees(q)
+    if ventes is None:
+        return None
+    prix = []
+    vus = set()
+    for v in ventes:
+        ident = v.get('item_id')
+        if not ident or ident in vus or not identique(v.get('title',''),brand,ref):
+            continue
+        if v.get('native_currency') != 'EUR' or v.get('native_price_estimated') is not False:
+            continue
+        try: p = float(v['native_price'])
+        except (KeyError,ValueError,TypeError): continue
+        if not math.isfinite(p) or p <= 0: continue
+        vus.add(ident)
+        prix.append(p)
+    return dict(nombre=len(prix), prix=statistics.median(prix) if len(prix)>=3 else None,
+                date=time.time())
+
 @app.route('/lancer-chasse')
 def lancer_chasse():
+    if not VERROU.acquire(blocking=False):
+        return jsonify(erreur='Chasse déjà en cours'),409
+    try:
+        return chasse_catalogue()
+    finally:
+        VERROU.release()
+
+def chasse_catalogue():
     t,e=obtenir_jeton_ebay()
     if not t: return jsonify(erreur=e),502
-    annonces=[]; vus=set(); erreurs=[]
-    for cat,q in RECHERCHES:
-        items=recherche_ebay(t,q,30)
-        if items is None: erreurs.append(cat); continue
+    appels=0
+    erreurs=[]
+    bons=[]
+    autres=[]
+    trouves=0
+    maintenant=time.time()
+    # Une seule nouvelle estimation par lancement ; cache temporaire de 7 jours.
+    for brand,ref in CATALOGUE:
+        cle=brand+' '+ref
+        v=VALEURS.get(cle)
+        if v and maintenant-v['date']<7*86400: continue
+        if appels>=1: break
+        appels+=1
+        v=valeur_reference(brand,ref)
+        if v is None: erreurs.append(cle); break
+        VALEURS[cle]=v
+    for brand,ref in CATALOGUE:
+        cle=brand+' '+ref
+        v=VALEURS.get(cle)
+        if not v or maintenant-v['date']>=7*86400 or v['prix'] is None: continue
+        items=recherche_ebay(t,cle,30)
+        if items is None: erreurs.append(cle); continue
         for i in items:
-            ident=i.get('itemId') or i.get('itemWebUrl')
-            if not ident or ident in vus: continue
-            a=convertir(i,cat)
-            if a: a["identifiant"]=ident; annonces.append(a); vus.add(ident)
-    meilleures={}
-    for a in annonces:
-        cat=a['categorie']
-        if a['identifiant'] in CACHE_ANALYSES: continue
-        if cat not in meilleures or score(a)>score(meilleures[cat]): meilleures[cat]=a
-    selection=sorted(meilleures.values(),key=score,reverse=True)[:3]
-    analyses=[]
-    for a in selection:
-        resultat=analyser(a,rechercher_ventes_terminees)
-        analyses.append(resultat)
-        if not resultat['erreur_compsapi']: CACHE_ANALYSES[a['identifiant']]=True
-    bons=[a for a in analyses if a['classement']=='À saisir']
-    autres=[a for a in analyses if a['classement']!='À saisir']
-    lignes=['🔎 CHASSEUR DE PÉPITES — vérification manuelle nécessaire']
-    for a in analyses:
-        m=a['multiple']; ratio=f'x{m}' if m is not None else 'inconnu'
-        lignes.append(f"\n{a['classement']} - {a['categorie']}\n{a['titre'][:90]}\nAchat : {a['cout_total']} €\nComparables : {a['nombre_comparables']}\nMultiple : {ratio}\n{a['lien']}")
-    ok=envoyer_telegram('\n'.join(lignes)) if analyses else False
-    return jsonify(version='moteur-v3',annonces_trouvees=len(annonces),categories_representees=len(set(a["categorie"] for a in annonces)),annonces_analysees=len(analyses),requetes_compsapi_max=3,a_saisir=bons,opportunites_a_etudier=autres,erreurs_ebay=erreurs,telegram_envoye=ok)
+            a=convertir(i,'Montres')
+            if not a or not identique(a['titre'],brand,ref): continue
+            trouves+=1
+            ratio=v['prix']/a['cout_total']
+            if ratio<4: continue
+            ident=i.get('itemId') or a['lien']
+            if ident in ALERTES: continue
+            a.update(prix_revente_median=round(v['prix'],2),multiple=round(ratio,2),
+                     nombre_comparables=v['nombre'],classement='À saisir',
+                     verification_manuelle_requise=True)
+            bons.append(a)
+            if envoyer_telegram(f"🔎 X{ratio:.2f} potentiel — vérifier état et authenticité\n{a['titre']}\nAchat livré : {a['cout_total']} €\nMédiane : {v['prix']:.2f} € ({v['nombre']} ventes)\n{a['lien']}"):
+                ALERTES.add(ident)
+    return jsonify(version='moteur-v4-catalogue',annonces_trouvees=trouves,
+                   requetes_compsapi=appels,references_en_cache=len(VALEURS),
+                   references_validees=sum(v['prix'] is not None for v in VALEURS.values()),
+                   a_saisir=bons,erreurs=erreurs,
+                   limitation='Catalogue pilote montres uniquement; cache non persistant')
 
 if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.getenv('PORT','10000')))
