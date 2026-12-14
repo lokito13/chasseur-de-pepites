@@ -194,7 +194,7 @@ def test_montres():
     "etui", "étui", "coffret",
     "rangement", "catalogue",
     "cadran seul", "mouvement seul" ,  "facture", "aiguilles", "hands",
-    "pièce détachée"
+    "pièce détachée", "lot mouvements", "incomplets", "parts", "porte montre"
 ]
 
     annonces = []
