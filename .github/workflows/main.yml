@@ -1,0 +1,15 @@
+name: Chasseur de pepites
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verification:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verifier Render
+        run: |
+          curl --fail --max-time 120 https://chasseur-de-pepites.onrender.com/
