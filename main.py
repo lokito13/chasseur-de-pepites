@@ -242,6 +242,20 @@ def test_montres():
 
 
 if __name__ == "__main__":
+    @app.route("/test-compsapi")
+def test_compsapi():
+    key = os.environ.get("COMPSAPI_KEY")
+    if not key:
+        return "Clé CompsAPI manquante."
+    try:
+        r = requests.get(
+            "https://api.compsapi.com/v1/usage",
+            headers={"X-API-Key": key, "User-Agent": "ChasseurDePepites/1.0"},
+            timeout=20
+        )
+        return jsonify({"statut": r.status_code, "reponse": r.json()})
+    except Exception as e:
+        return str(e)
     app.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 10000))
