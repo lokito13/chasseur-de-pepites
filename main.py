@@ -173,6 +173,67 @@ def ebay_account_deletion():
     return "", 200
 
 if __name__ == "__main__":
+    
+@app.route("/test-montres")
+def test_montres():
+    token, erreur = obtenir_jeton_ebay()
+
+    if not token:
+        return erreur
+
+    marques = ["Omega montre", "Longines montre", "Tissot montre"]
+    exclusions = [
+        "swatch", "omega 3", "huile", "bracelet seul",
+        "boite seule", "livre", "publicite"
+    ]
+
+    annonces = []
+
+    for recherche in marques:
+        try:
+            response = requests.get(
+                "https://api.ebay.com/buy/browse/v1/item_summary/search",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "X-EBAY-C-MARKETPLACE-ID": "EBAY_FR"
+                },
+                params={"q": recherche, "limit": 20},
+                timeout=20
+            )
+
+            if not response.ok:
+                return (
+                    f"Erreur eBay pour {recherche} : "
+                    f"{response.status_code} - {response.text[:300]}"
+                )
+
+            items = response.json().get("itemSummaries", [])
+
+            for item in items:
+                titre = item.get("title", "")
+                titre_min = titre.lower()
+
+                if any(mot in titre_min for mot in exclusions):
+                    continue
+
+                prix = item.get("price", {})
+
+                annonces.append({
+                    "marque_recherchee": recherche,
+                    "titre": titre,
+                    "prix": prix.get("value"),
+                    "devise": prix.get("currency"),
+                    "lien": item.get("itemWebUrl")
+                })
+
+        except requests.RequestException:
+            return "Erreur de connexion à eBay."
+
+    return jsonify({
+        "nombre_annonces": len(annonces),
+        "annonces": annonces
+    })
+
     app.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 10000))
