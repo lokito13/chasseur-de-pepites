@@ -256,6 +256,9 @@ def test_compsapi():
         return jsonify({"statut": r.status_code, "reponse": r.json()})
     except Exception as e:
         return str(e)
+
+
+if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 10000))
