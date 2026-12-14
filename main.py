@@ -276,7 +276,7 @@ def test_ventes():
         "https://api.compsapi.com/v1/sold",
         headers={"X-API-Key": cle},
         params={
-            "q": "omega seamaster montre",
+            "q": "Seiko 5Y91 5030",
             "days": 1095,
             "site": "FR",
             "native_price": 1,
