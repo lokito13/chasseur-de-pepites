@@ -264,6 +264,29 @@ def test_compsapi():
 
     return reponse.text, reponse.status_code
 
+@app.route("/test-ventes")
+def test_ventes():
+    cle = os.environ.get("COMPSAPI_KEY")
+
+    if not cle:
+        return "Clé CompsAPI introuvable."
+
+    reponse = requests.get(
+        "https://api.compsapi.com/v1/sold",
+        headers={"X-API-Key": cle},
+        params={
+            "q": "omega seamaster",
+            "days": 1095,
+            "site": "FR",
+            "native_price": 1,
+            "best_offer": 1,
+            "size": 10
+        },
+        timeout=30
+    )
+
+    return reponse.text, reponse.status_code
+
 if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
