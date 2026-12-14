@@ -318,16 +318,14 @@ def test_ventes():
 
     return jsonify(data), reponse.status_code
 
-
-if __name__ == "__main__":
-
 @app.route("/test-calcul")
 def test_calcul():
     resultat = calculer_rentabilite(25, 100, 12, 3)
     return jsonify(resultat)
-    
+
+
+if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 10000))
     )
-
