@@ -184,7 +184,7 @@ def test_montres():
     exclusions = [
     "swatch", "omega 3", "huile",
     "bracelet seul", "boite seule",
-    "livre", "publicite",
+    "livre", "publicite", "depliant", "dépliant", "brochure",
     "etui", "étui", "coffret",
     "rangement", "catalogue",
     "cadran seul", "mouvement seul"
