@@ -26,7 +26,6 @@ def rechercher_ventes_terminees(recherche):
         reponse = requests.get(
             "https://api.compsapi.com/v1/sold",
             headers={"X-API-Key": cle},
-            headers={"X-API-Key": cle},
             params={
                 "q": recherche,
                 "days": 1095,
