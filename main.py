@@ -180,7 +180,13 @@ def test_montres():
     if not token:
         return erreur
 
-    marques = ["Omega montre", "Longines montre", "Tissot montre"]
+    marques = [
+    "Omega montre vintage", "Longines montre vintage", "Tissot montre vintage",
+    "Seiko montre ancienne", "Lip montre ancienne", "Zenith montre vintage",
+    "Cartier montre ancienne", "Jaeger LeCoultre montre", "Universal Geneve montre",
+    "Breitling montre ancienne", "montre gousset ancienne",
+    "montre or 18 carats ancienne", "montre plaquée or vintage"
+]
     exclusions = [
     "swatch", "omega 3", "huile",
     "bracelet seul", "boite seule",
