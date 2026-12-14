@@ -182,9 +182,13 @@ def test_montres():
 
     marques = ["Omega montre", "Longines montre", "Tissot montre"]
     exclusions = [
-        "swatch", "omega 3", "huile", "bracelet seul",
-        "boite seule", "livre", "publicite"
-    ]
+    "swatch", "omega 3", "huile",
+    "bracelet seul", "boite seule",
+    "livre", "publicite",
+    "etui", "étui", "coffret",
+    "rangement", "catalogue",
+    "cadran seul", "mouvement seul"
+]
 
     annonces = []
 
