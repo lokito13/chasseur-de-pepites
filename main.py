@@ -242,8 +242,8 @@ def test_montres():
             return "Erreur de connexion à eBay."
 
     return jsonify({
-        "nombre_annonces": len(annonces),
-        "annonces": annonces
+        "nombre_annonces": min(len(annonces), 10),
+        "annonces": annonces[:10]
     })
 
 
