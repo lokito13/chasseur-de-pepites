@@ -285,7 +285,25 @@ def test_ventes():
         timeout=30
     )
 
-    return reponse.text, reponse.status_code
+        data = reponse.json()
+
+    exclusions_ventes = [
+        "bracelet", "strap", "sangle",
+        "pièce détachée", "parts", "movement",
+        "mouvement seul"
+    ]
+
+    data["items"] = [
+        item for item in data.get("items", [])
+        if not any(
+            mot in item.get("title", "").lower()
+            for mot in exclusions_ventes
+        )
+    ]
+
+    data["count"] = len(data["items"])
+
+    return jsonify(data), reponse.status_code
 
 if __name__ == "__main__":
     app.run(
