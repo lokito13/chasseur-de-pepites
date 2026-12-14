@@ -429,6 +429,65 @@ def analyser_annonce(annonce):
     nombre = len(comparables)
     prix_median = None
 
+def mots_utiles(titre):
+    exclusions = {
+        "montre", "vintage", "ancien", "ancienne", "homme",
+        "femme", "objet", "rare", "lot", "collection",
+        "occasion", "pour", "avec", "the", "and", "jouet",
+        "original", "retro", "rétro", "figurine", "personnage",
+        "d", "de", "la", "le", "les", "des", "du"
+    }
+
+    mots = []
+    for mot in titre.lower().replace("-", " ").split():
+        mot = "".join(c for c in mot if c.isalnum())
+
+        if len(mot) >= 2 and mot not in exclusions and mot not in mots:
+            mots.append(mot)
+
+    return mots
+
+
+def comparer_titres(titre_annonce, titre_vente):
+    annonce = set(mots_utiles(titre_annonce))
+    vente = set(mots_utiles(titre_vente))
+
+    communs = annonce.intersection(vente)
+
+    return len(communs) >= 2 and len(communs) / max(len(vente), 1) >= 0.35
+
+
+def analyser_annonce(annonce):
+    mots = mots_utiles(annonce["titre"])
+    recherche = " ".join(mots[:3])
+
+    ventes = rechercher_ventes_terminees(recherche) or []
+    comparables = []
+
+    for vente in ventes:
+        titre = vente.get("title", "")
+
+        if not comparer_titres(annonce["titre"], titre):
+            continue
+
+        if vente.get("native_price_estimated", False):
+            continue
+
+        if vente.get("native_currency") != "EUR":
+            continue
+
+        try:
+            prix = float(vente.get("native_price", 0))
+        except (TypeError, ValueError):
+            continue
+
+        if prix > 0:
+            comparables.append(prix)
+
+    comparables.sort()
+    nombre = len(comparables)
+    prix_median = None
+
     if nombre:
         milieu = nombre // 2
 
@@ -440,12 +499,10 @@ def analyser_annonce(annonce):
             ) / 2
 
     cout = annonce["cout_total"]
-
     multiple = prix_median / cout if prix_median and cout > 0 else 0
 
     taux = float(os.environ.get("FRAIS_VENTE_TAUX", "0"))
     autres_frais = float(os.environ.get("AUTRES_FRAIS", "0"))
-
     frais_vente = prix_median * taux / 100 if prix_median else 0
 
     benefice = (
@@ -461,6 +518,7 @@ def analyser_annonce(annonce):
         "prix_achat": annonce["prix"],
         "livraison": annonce["livraison"],
         "cout_total": cout,
+        "recherche_comps": recherche,
         "nombre_comparables": nombre,
         "prix_revente_median": round(prix_median, 2) if prix_median else None,
         "multiple": round(multiple, 2),
@@ -468,6 +526,142 @@ def analyser_annonce(annonce):
         "classement": "À saisir" if confirme else "Opportunité à étudier",
         "lien": annonce["lien"]
     }
+
+
+@app.route("/lancer-chasse")
+def lancer_chasse():
+    token, erreur = obtenir_jeton_ebay()
+
+    if not token:
+        return jsonify({"erreur": erreur}), 500
+
+    recherches = [
+        ("Montres", "Omega Longines Tissot Seiko montre vintage"),
+        ("Argenterie", "Christofle ménagère métal argenté argenterie"),
+        ("Antiquités", "objet ancien bronze cristal baccarat"),
+        ("Jouets", "Lego vintage jouet ancien figurine"),
+        ("Tableaux", "tableau ancien peinture signé lithographie"),
+        ("Collections", "pièce monnaie objet collection vintage")
+    ]
+
+    exclusions = [
+        "bracelet seul", "boite seule", "boîte seule",
+        "pièce détachée", "parts only", "mouvement seul",
+        "cadran seul", "livre seul"
+    ]
+
+    annonces = []
+    deja_vues = set()
+
+    for categorie, recherche in recherches:
+        try:
+            response = requests.get(
+                "https://api.ebay.com/buy/browse/v1/item_summary/search",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "X-EBAY-C-MARKETPLACE-ID": "EBAY_FR"
+                },
+                params={"q": recherche, "limit": 10},
+                timeout=20
+            )
+
+            if not response.ok:
+                continue
+
+            for item in response.json().get("itemSummaries", []):
+                titre = item.get("title", "")
+                lien = item.get("itemWebUrl", "")
+                identifiant = item.get("itemId") or lien
+
+                if not identifiant or identifiant in deja_vues:
+                    continue
+
+                if any(m in titre.lower() for m in exclusions):
+                    continue
+
+                prix = item.get("price", {})
+
+                try:
+                    montant = float(prix.get("value", 0))
+                    livraison = float(
+                        item.get("shippingOptions", [{}])[0]
+                        .get("shippingCost", {}).get("value", 0)
+                    )
+                except (TypeError, ValueError, IndexError):
+                    continue
+
+                if montant <= 0 or prix.get("currency") != "EUR":
+                    continue
+
+                deja_vues.add(identifiant)
+
+                annonces.append({
+                    "categorie": categorie,
+                    "titre": titre,
+                    "prix": montant,
+                    "livraison": livraison,
+                    "cout_total": round(montant + livraison, 2),
+                    "lien": lien
+                })
+
+        except requests.RequestException:
+            continue
+
+    # Une seule annonce par catégorie
+    meilleures = {}
+
+    for annonce in annonces:
+        categorie = annonce["categorie"]
+
+        if (
+            categorie not in meilleures
+            or annonce["cout_total"] < meilleures[categorie]["cout_total"]
+        ):
+            meilleures[categorie] = annonce
+
+    selection = sorted(
+        meilleures.values(),
+        key=lambda x: x["cout_total"]
+    )[:3]
+
+    analyses = [
+        analyser_annonce(annonce)
+        for annonce in selection
+    ]
+
+    a_saisir = [
+        a for a in analyses if a["classement"] == "À saisir"
+    ]
+
+    a_etudier = [
+        a for a in analyses
+        if a["classement"] == "Opportunité à étudier"
+    ]
+
+    if analyses:
+        lignes = ["🔎 CHASSEUR DE PÉPITES"]
+
+        for a in analyses:
+            lignes.append(
+                f"\n{a['classement']} - {a['categorie']}\n"
+                f"{a['titre'][:90]}\n"
+                f"Achat total : {a['cout_total']} €\n"
+                f"Comparables : {a['nombre_comparables']}\n"
+                f"Multiple : x{a['multiple']}\n"
+                f"{a['lien']}"
+            )
+
+        envoyer_telegram("\n".join(lignes))
+
+    return jsonify({
+        "annonces_trouvees": len(annonces),
+        "categories_representees": len(meilleures),
+        "annonces_analysees": len(analyses),
+        "requetes_compsapi_max": 3,
+        "a_saisir": a_saisir,
+        "opportunites_a_etudier": a_etudier
+    })
+
 
 
 @app.route("/lancer-chasse")
