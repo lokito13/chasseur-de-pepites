@@ -1,10 +1,14 @@
-
 import os
 import requests
 import hashlib
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
+
+# ----------------------------
+# OUTILS GENERAUX
+# ----------------------------
+
 def calculer_rentabilite(cout_achat, prix_revente, frais_vente=0, autres_frais=0):
     multiple = prix_revente / cout_achat if cout_achat > 0 else 0
     benefice = prix_revente - cout_achat - frais_vente - autres_frais
@@ -40,15 +44,11 @@ def rechercher_ventes_terminees(recherche):
         if reponse.status_code != 200:
             return None
 
-        data = reponse.json()
-        return data.get("items", [])
+        return reponse.json().get("items", [])
 
-    except requests.RequestException:
+    except (requests.RequestException, ValueError):
         return None
 
-@app.route("/")
-def accueil():
-    return "Chasseur de Pepites : en ligne !"
 
 def envoyer_telegram(message):
     token = os.environ.get("TELEGRAM_TOKEN")
@@ -62,12 +62,13 @@ def envoyer_telegram(message):
     try:
         response = requests.post(
             url,
-            data={"chat_id": chat_id, "text": message},
+            data={"chat_id": chat_id, "text": message[:4000]},
             timeout=15
         )
         return response.ok
     except requests.RequestException:
         return False
+
 
 def obtenir_jeton_ebay():
     client_id = os.environ.get("EBAY_CLIENT_ID")
@@ -80,9 +81,7 @@ def obtenir_jeton_ebay():
         response = requests.post(
             "https://api.ebay.com/identity/v1/oauth2/token",
             auth=(client_id, client_secret),
-            headers={
-                "Content-Type": "application/x-www-form-urlencoded"
-            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
             data={
                 "grant_type": "client_credentials",
                 "scope": "https://api.ebay.com/oauth/api_scope"
@@ -95,22 +94,30 @@ def obtenir_jeton_ebay():
 
         return None, f"Erreur OAuth : {response.status_code}"
 
-    except requests.RequestException:
+    except (requests.RequestException, ValueError):
         return None, "Impossible de joindre eBay."
+
+
+# ----------------------------
+# ROUTES DE BASE ET TESTS
+# ----------------------------
+
+@app.route("/")
+def accueil():
+    return "Chasseur de Pepites : en ligne !"
+
 
 @app.route("/test-ebay")
 def test_ebay():
     token, erreur = obtenir_jeton_ebay()
-
     if token:
         return "Connexion eBay réussie ! Jeton d'accès obtenu."
-
     return erreur
+
 
 @app.route("/test-ebay-search")
 def test_ebay_search():
     token, erreur = obtenir_jeton_ebay()
-
     if not token:
         return erreur
 
@@ -121,26 +128,17 @@ def test_ebay_search():
                 "Authorization": f"Bearer {token}",
                 "X-EBAY-C-MARKETPLACE-ID": "EBAY_FR"
             },
-            params={
-                "q": "Omega",
-                "limit": 5
-            },
+            params={"q": "Omega", "limit": 5},
             timeout=20
         )
 
         if not response.ok:
             return (
-                f"Recherche eBay refusée. "
-                f"Code : {response.status_code}. "
+                f"Recherche eBay refusée. Code : {response.status_code}. "
                 f"Réponse : {response.text[:500]}"
             )
 
-        data = response.json()
-        items = data.get("itemSummaries", [])
-
-        if not items:
-            return "Recherche réussie, mais aucune annonce trouvée."
-
+        items = response.json().get("itemSummaries", [])
         resultats = []
 
         for item in items:
@@ -158,14 +156,16 @@ def test_ebay_search():
             "annonces": resultats
         })
 
-    except requests.RequestException:
+    except (requests.RequestException, ValueError):
         return "Erreur pendant la recherche eBay."
+
 
 @app.route("/test-telegram")
 def test_telegram():
     if envoyer_telegram("🚀 Chasseur de Pepites opérationnel !"):
         return "Message envoyé !"
     return "Erreur Telegram."
+
 
 @app.route("/ebay-notification", methods=["POST"])
 def ebay_notification():
@@ -175,7 +175,6 @@ def ebay_notification():
         return jsonify({"error": "Accès refusé"}), 403
 
     data = request.get_json(silent=True) or request.form
-
     titre = data.get("title", "Nouvelle annonce")
     texte = data.get("text", "")
     source = data.get("source", "Annonce")
@@ -190,6 +189,7 @@ def ebay_notification():
         return jsonify({"sent": True}), 200
 
     return jsonify({"sent": False}), 502
+
 
 @app.route("/ebay-account-deletion", methods=["GET", "POST"])
 def ebay_account_deletion():
@@ -212,34 +212,41 @@ def ebay_account_deletion():
 
     return "", 200
 
-    
+
 @app.route("/test-montres")
 def test_montres():
     token, erreur = obtenir_jeton_ebay()
-
     if not token:
         return erreur
 
-    marques = [
-    "Omega montre vintage", "Longines montre vintage", "Tissot montre vintage",
-    "Seiko montre ancienne", "Lip montre ancienne", "Zenith montre vintage",
-    "Cartier montre ancienne", "Jaeger LeCoultre montre", "Universal Geneve montre",
-    "Breitling montre ancienne", "montre gousset ancienne",
-    "montre or 18 carats ancienne", "montre plaquée or vintage"
-]
+    recherches = [
+        "Omega montre vintage",
+        "Longines montre vintage",
+        "Tissot montre vintage",
+        "Seiko montre ancienne",
+        "Lip montre ancienne",
+        "Zenith montre vintage",
+        "Cartier montre ancienne",
+        "Jaeger LeCoultre montre",
+        "Universal Geneve montre",
+        "Breitling montre ancienne",
+        "montre gousset ancienne",
+        "montre or 18 carats ancienne",
+        "montre plaquée or vintage"
+    ]
+
     exclusions = [
-    "swatch", "omega 3", "huile",
-    "bracelet seul", "boite seule",
-    "livre", "publicite", "depliant", "dépliant", "brochure",
-    "etui", "étui", "coffret",
-    "rangement", "catalogue",
-    "cadran seul", "mouvement seul" ,  "facture", "aiguilles", "hands",
-    "pièce détachée", "lot mouvements", "incomplets", "parts", "porte montre"
-]
+        "swatch", "omega 3", "huile", "bracelet seul", "boite seule",
+        "livre", "publicite", "depliant", "dépliant", "brochure",
+        "etui", "étui", "coffret", "rangement", "catalogue",
+        "cadran seul", "mouvement seul", "facture", "aiguilles",
+        "hands", "pièce détachée", "lot mouvements", "incomplets",
+        "parts", "porte montre"
+    ]
 
     annonces = []
 
-    for recherche in marques:
+    for recherche in recherches:
         try:
             response = requests.get(
                 "https://api.ebay.com/buy/browse/v1/item_summary/search",
@@ -252,38 +259,36 @@ def test_montres():
             )
 
             if not response.ok:
-                return (
-                    f"Erreur eBay pour {recherche} : "
-                    f"{response.status_code} - {response.text[:300]}"
-                )
+                continue
 
-            items = response.json().get("itemSummaries", [])
-
-            for item in items:
+            for item in response.json().get("itemSummaries", []):
                 titre = item.get("title", "")
-                titre_min = titre.lower()
-
-                if any(mot in titre_min for mot in exclusions):
+                if any(mot in titre.lower() for mot in exclusions):
                     continue
 
                 prix = item.get("price", {})
+                options = item.get("shippingOptions") or [{}]
+                livraison_info = options[0].get("shippingCost", {})
+                montant = float(prix.get("value", 0))
+                livraison = float(livraison_info.get("value", 0))
 
                 annonces.append({
                     "marque_recherchee": recherche,
                     "titre": titre,
                     "prix": prix.get("value"),
                     "etat": item.get("condition"),
-"livraison": item.get("shippingOptions", [{}])[0].get("shippingCost", {}).get("value", "0"),
-                    "cout_total": round(float(prix.get("value", 0)) + float(item.get("shippingOptions", [{}])[0].get("shippingCost", {}).get("value", "0")), 2),
+                    "livraison": livraison,
+                    "cout_total": round(montant + livraison, 2),
                     "devise": prix.get("currency"),
                     "lien": item.get("itemWebUrl")
                 })
 
-        except requests.RequestException:
-            return "Erreur de connexion à eBay."
+        except (requests.RequestException, ValueError, TypeError, IndexError):
+            continue
+
     annonces.sort(key=lambda x: x["cout_total"])
+
     return jsonify({
-        
         "nombre_annonces": min(len(annonces), 10),
         "annonces": annonces[:10]
     })
@@ -292,73 +297,54 @@ def test_montres():
 @app.route("/test-compsapi")
 def test_compsapi():
     cle = os.environ.get("COMPSAPI_KEY")
-
     if not cle:
         return "Clé CompsAPI introuvable dans Render."
 
-    reponse = requests.get(
-        "https://api.compsapi.com/v1/usage",
-        headers={"X-API-Key": cle},
-        timeout=20
-    )
-
-    return reponse.text, reponse.status_code
+    try:
+        reponse = requests.get(
+            "https://api.compsapi.com/v1/usage",
+            headers={"X-API-Key": cle},
+            timeout=20
+        )
+        return reponse.text, reponse.status_code
+    except requests.RequestException:
+        return "Erreur de connexion à CompsAPI.", 502
 
 
 @app.route("/test-ventes")
 def test_ventes():
-    cle = os.environ.get("COMPSAPI_KEY")
+    ventes = rechercher_ventes_terminees("Seiko montre quartz vintage")
+    if ventes is None:
+        return jsonify({"erreur": "Recherche CompsAPI impossible."}), 502
 
-    if not cle:
-        return "Clé CompsAPI introuvable."
-
-    reponse = requests.get(
-        "https://api.compsapi.com/v1/sold",
-        headers={"X-API-Key": cle},
-        params={
-            "q": "Seiko montre quartz vintage",
-            "days": 1095,
-            "site": "FR",
-            "native_price": 1,
-            "best_offer": 1,
-            "size": 10
-        },
-        timeout=30
-    )
-
-    if reponse.status_code != 200:
-        return reponse.text, reponse.status_code
-
-    data = reponse.json()
-
-    exclusions_ventes = [
-        "bracelet", "strap", "sangle",
-        "pièce détachée", "parts", "movement",
-        "mouvement seul"
+    exclusions = [
+        "bracelet", "strap", "sangle", "pièce détachée",
+        "parts", "movement", "mouvement seul"
     ]
 
-    data["items"] = [
-        item for item in data.get("items", [])
+    ventes = [
+        item for item in ventes
         if not any(
             mot in item.get("title", "").lower()
-            for mot in exclusions_ventes
+            for mot in exclusions
         )
     ]
 
-    data["count"] = len(data["items"])
+    return jsonify({"count": len(ventes), "items": ventes})
 
-    return jsonify(data), reponse.status_code
 
 @app.route("/test-calcul")
 def test_calcul():
-    resultat = calculer_rentabilite(25, 100, 12, 3)
-    return jsonify(resultat)
+    return jsonify(calculer_rentabilite(25, 100, 12, 3))
+
 
 @app.route("/test-analyse")
 def test_analyse():
     ventes = rechercher_ventes_terminees("Seiko 5Y91 5030")
-
     recherche_large = False
+
+    if ventes is None:
+        return jsonify({"erreur": "CompsAPI indisponible."}), 502
 
     if not ventes:
         ventes = rechercher_ventes_terminees("Seiko montre quartz vintage")
@@ -371,81 +357,38 @@ def test_analyse():
     })
 
 
-def comparer_titres(titre_annonce, titre_vente):
-    stop = {
-        "montre", "vintage", "ancien", "ancienne", "homme",
-        "femme", "objet", "rare", "lot", "collection",
-        "occasion", "pour", "avec", "the", "and"
-    }
+# ----------------------------
+# MOTEUR DE RECHERCHE ET COMPARAISON
+# ----------------------------
 
-    def mots(texte):
-        return {
-            mot for mot in "".join(
-                c.lower() if c.isalnum() else " " for c in texte
-            ).split()
-            if len(mot) >= 3 and mot not in stop
-        }
+MOTS_INUTILES = {
+    "montre", "vintage", "ancien", "ancienne", "homme", "femme",
+    "objet", "rare", "lot", "collection", "occasion", "pour",
+    "avec", "the", "and", "jouet", "original", "retro", "rétro",
+    "figurine", "personnage", "de", "la", "le", "les", "des", "du",
+    "et", "en", "un", "une", "sur", "avec", "sans"
+}
 
-    annonce = mots(titre_annonce)
-    vente = mots(titre_vente)
+EXCLUSIONS_ANNONCES = [
+    "bracelet seul", "boite seule", "boîte seule", "pièce détachée",
+    "parts only", "mouvement seul", "cadran seul", "livre seul"
+]
 
-    communs = annonce.intersection(vente)
-
-    if len(communs) < 3 or not vente:
-        return False
-
-    return len(communs) / len(vente) >= 0.5
-
-
-def analyser_annonce(annonce):
-    ventes = rechercher_ventes_terminees(annonce["titre"]) or []
-
-    comparables = []
-
-    for vente in ventes:
-        titre = vente.get("title", "")
-
-        if not comparer_titres(annonce["titre"], titre):
-            continue
-
-        if vente.get("native_price_estimated", False):
-            continue
-
-        if vente.get("native_currency") != "EUR":
-            continue
-
-        prix = vente.get("native_price")
-
-        try:
-            prix = float(prix)
-        except (TypeError, ValueError):
-            continue
-
-        if prix > 0:
-            comparables.append(prix)
-
-    comparables.sort()
-
-    nombre = len(comparables)
-    prix_median = None
 
 def mots_utiles(titre):
-    exclusions = {
-        "montre", "vintage", "ancien", "ancienne", "homme",
-        "femme", "objet", "rare", "lot", "collection",
-        "occasion", "pour", "avec", "the", "and", "jouet",
-        "original", "retro", "rétro", "figurine", "personnage",
-        "d", "de", "la", "le", "les", "des", "du"
-    }
+    resultat = []
 
-    mots = []
     for mot in titre.lower().replace("-", " ").split():
         mot = "".join(c for c in mot if c.isalnum())
 
-        if len(mot) >= 2 and mot not in exclusions and mot not in mots:
-            mots.append(mot)
+        if (
+            len(mot) >= 2
+            and mot not in MOTS_INUTILES
+            and mot not in resultat
+        ):
+            resultat.append(mot)
 
-    return mots
+    return resultat
 
 
 def comparer_titres(titre_annonce, titre_vente):
@@ -457,31 +400,47 @@ def comparer_titres(titre_annonce, titre_vente):
     return len(communs) >= 2 and len(communs) / max(len(vente), 1) >= 0.35
 
 
+def extraire_prix_vente(vente):
+    # On privilégie les champs de prix natif en euros.
+    if vente.get("native_price_estimated", False):
+        return None
+
+    devise = vente.get("native_currency") or vente.get("currency")
+    prix = vente.get("native_price")
+
+    if prix is None:
+        prix = vente.get("price")
+
+    if devise != "EUR" or prix is None:
+        return None
+
+    try:
+        prix = float(prix)
+    except (TypeError, ValueError):
+        return None
+
+    return prix if prix > 0 else None
+
+
 def analyser_annonce(annonce):
     mots = mots_utiles(annonce["titre"])
     recherche = " ".join(mots[:3])
+
+    if not recherche:
+        recherche = annonce["titre"][:60]
 
     ventes = rechercher_ventes_terminees(recherche) or []
     comparables = []
 
     for vente in ventes:
-        titre = vente.get("title", "")
+        titre_vente = vente.get("title", "")
 
-        if not comparer_titres(annonce["titre"], titre):
+        if not comparer_titres(annonce["titre"], titre_vente):
             continue
 
-        if vente.get("native_price_estimated", False):
-            continue
+        prix = extraire_prix_vente(vente)
 
-        if vente.get("native_currency") != "EUR":
-            continue
-
-        try:
-            prix = float(vente.get("native_price", 0))
-        except (TypeError, ValueError):
-            continue
-
-        if prix > 0:
+        if prix is not None:
             comparables.append(prix)
 
     comparables.sort()
@@ -490,24 +449,25 @@ def analyser_annonce(annonce):
 
     if nombre:
         milieu = nombre // 2
-
         if nombre % 2:
             prix_median = comparables[milieu]
         else:
-            prix_median = (
-                comparables[milieu - 1] + comparables[milieu]
-            ) / 2
+            prix_median = (comparables[milieu - 1] + comparables[milieu]) / 2
 
     cout = annonce["cout_total"]
     multiple = prix_median / cout if prix_median and cout > 0 else 0
 
-    taux = float(os.environ.get("FRAIS_VENTE_TAUX", "0"))
-    autres_frais = float(os.environ.get("AUTRES_FRAIS", "0"))
-    frais_vente = prix_median * taux / 100 if prix_median else 0
+    try:
+        taux = float(os.environ.get("FRAIS_VENTE_TAUX", "0"))
+        autres_frais = float(os.environ.get("AUTRES_FRAIS", "0"))
+    except ValueError:
+        taux = 0
+        autres_frais = 0
 
+    frais_vente = prix_median * taux / 100 if prix_median else 0
     benefice = (
         prix_median - cout - frais_vente - autres_frais
-        if prix_median else None
+        if prix_median is not None else None
     )
 
     confirme = nombre >= 3 and multiple >= 4
@@ -520,7 +480,7 @@ def analyser_annonce(annonce):
         "cout_total": cout,
         "recherche_comps": recherche,
         "nombre_comparables": nombre,
-        "prix_revente_median": round(prix_median, 2) if prix_median else None,
+        "prix_revente_median": round(prix_median, 2) if prix_median is not None else None,
         "multiple": round(multiple, 2),
         "benefice_net_estime": round(benefice, 2) if benefice is not None else None,
         "classement": "À saisir" if confirme else "Opportunité à étudier",
@@ -542,12 +502,6 @@ def lancer_chasse():
         ("Jouets", "Lego vintage jouet ancien figurine"),
         ("Tableaux", "tableau ancien peinture signé lithographie"),
         ("Collections", "pièce monnaie objet collection vintage")
-    ]
-
-    exclusions = [
-        "bracelet seul", "boite seule", "boîte seule",
-        "pièce détachée", "parts only", "mouvement seul",
-        "cadran seul", "livre seul"
     ]
 
     annonces = []
@@ -576,18 +530,17 @@ def lancer_chasse():
                 if not identifiant or identifiant in deja_vues:
                     continue
 
-                if any(m in titre.lower() for m in exclusions):
+                if any(mot in titre.lower() for mot in EXCLUSIONS_ANNONCES):
                     continue
 
                 prix = item.get("price", {})
+                options = item.get("shippingOptions") or [{}]
+                livraison_info = options[0].get("shippingCost", {})
 
                 try:
                     montant = float(prix.get("value", 0))
-                    livraison = float(
-                        item.get("shippingOptions", [{}])[0]
-                        .get("shippingCost", {}).get("value", 0)
-                    )
-                except (TypeError, ValueError, IndexError):
+                    livraison = float(livraison_info.get("value", 0))
+                except (TypeError, ValueError):
                     continue
 
                 if montant <= 0 or prix.get("currency") != "EUR":
@@ -604,10 +557,10 @@ def lancer_chasse():
                     "lien": lien
                 })
 
-        except requests.RequestException:
+        except (requests.RequestException, ValueError, TypeError, IndexError):
             continue
 
-    # Une seule annonce par catégorie
+    # Conserver une seule annonce par catégorie pour éviter les doublons.
     meilleures = {}
 
     for annonce in annonces:
@@ -619,36 +572,35 @@ def lancer_chasse():
         ):
             meilleures[categorie] = annonce
 
+    # Maximum trois appels CompsAPI par lancement, dans trois catégories distinctes.
     selection = sorted(
         meilleures.values(),
-        key=lambda x: x["cout_total"]
+        key=lambda annonce: annonce["cout_total"]
     )[:3]
 
-    analyses = [
-        analyser_annonce(annonce)
-        for annonce in selection
-    ]
+    analyses = [analyser_annonce(annonce) for annonce in selection]
 
     a_saisir = [
-        a for a in analyses if a["classement"] == "À saisir"
+        analyse for analyse in analyses
+        if analyse["classement"] == "À saisir"
     ]
 
     a_etudier = [
-        a for a in analyses
-        if a["classement"] == "Opportunité à étudier"
+        analyse for analyse in analyses
+        if analyse["classement"] == "Opportunité à étudier"
     ]
 
     if analyses:
         lignes = ["🔎 CHASSEUR DE PÉPITES"]
 
-        for a in analyses:
+        for analyse in analyses:
             lignes.append(
-                f"\n{a['classement']} - {a['categorie']}\n"
-                f"{a['titre'][:90]}\n"
-                f"Achat total : {a['cout_total']} €\n"
-                f"Comparables : {a['nombre_comparables']}\n"
-                f"Multiple : x{a['multiple']}\n"
-                f"{a['lien']}"
+                f"\n{analyse['classement']} - {analyse['categorie']}\n"
+                f"{analyse['titre'][:90]}\n"
+                f"Achat total : {analyse['cout_total']} €\n"
+                f"Comparables : {analyse['nombre_comparables']}\n"
+                f"Multiple : x{analyse['multiple']}\n"
+                f"{analyse['lien']}"
             )
 
         envoyer_telegram("\n".join(lignes))
@@ -662,119 +614,6 @@ def lancer_chasse():
         "opportunites_a_etudier": a_etudier
     })
 
-
-
-@app.route("/lancer-chasse")
-def lancer_chasse():
-    token, erreur = obtenir_jeton_ebay()
-
-    if not token:
-        return jsonify({"erreur": erreur}), 500
-
-    recherches = [
-        ("Montres", "Omega Longines Tissot Seiko montre vintage"),
-        ("Argenterie", "Christofle ménagère métal argenté argenterie"),
-        ("Antiquités", "objet ancien bronze cristal baccarat"),
-        ("Jouets", "Lego vintage jouet ancien figurine"),
-        ("Tableaux", "tableau ancien peinture signé lithographie"),
-        ("Collections", "pièce monnaie objet collection vintage")
-    ]
-
-    exclusions = [
-        "bracelet seul", "boite seule", "boîte seule",
-        "pièce détachée", "parts only", "mouvement seul",
-        "cadran seul", "livre seul"
-    ]
-
-    annonces = []
-
-    for categorie, recherche in recherches:
-        try:
-            response = requests.get(
-                "https://api.ebay.com/buy/browse/v1/item_summary/search",
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "X-EBAY-C-MARKETPLACE-ID": "EBAY_FR"
-                },
-                params={"q": recherche, "limit": 10},
-                timeout=20
-            )
-
-            if not response.ok:
-                continue
-
-            for item in response.json().get("itemSummaries", []):
-                titre = item.get("title", "")
-
-                if any(m in titre.lower() for m in exclusions):
-                    continue
-
-                prix = item.get("price", {})
-
-                try:
-                    montant = float(prix.get("value", 0))
-                    livraison = float(
-                        item.get("shippingOptions", [{}])[0]
-                        .get("shippingCost", {}).get("value", 0)
-                    )
-                except (TypeError, ValueError, IndexError):
-                    continue
-
-                if montant <= 0 or prix.get("currency") != "EUR":
-                    continue
-
-                annonces.append({
-                    "categorie": categorie,
-                    "titre": titre,
-                    "prix": montant,
-                    "livraison": livraison,
-                    "cout_total": round(montant + livraison, 2),
-                    "lien": item.get("itemWebUrl")
-                })
-
-        except requests.RequestException:
-            continue
-
-    annonces.sort(key=lambda x: x["cout_total"])
-
-    analyses = []
-
-    # Maximum 3 appels CompsAPI par lancement
-    for annonce in annonces[:3]:
-        resultat = analyser_annonce(annonce)
-        analyses.append(resultat)
-
-    a_saisir = [
-        a for a in analyses if a["classement"] == "À saisir"
-    ]
-
-    a_etudier = [
-        a for a in analyses
-        if a["classement"] == "Opportunité à étudier"
-    ]
-
-    if analyses:
-        lignes = ["🔎 CHASSEUR DE PÉPITES"]
-
-        for a in analyses:
-            lignes.append(
-                f"\n{a['classement']} - {a['categorie']}\n"
-                f"{a['titre'][:90]}\n"
-                f"Achat total : {a['cout_total']} €\n"
-                f"Comparables : {a['nombre_comparables']}\n"
-                f"Multiple : x{a['multiple']}\n"
-                f"{a['lien']}"
-            )
-
-        envoyer_telegram("\n".join(lignes))
-
-    return jsonify({
-        "annonces_trouvees": len(annonces),
-        "annonces_analysees": len(analyses),
-        "requetes_compsapi_max": 3,
-        "a_saisir": a_saisir,
-        "opportunites_a_etudier": a_etudier
-    })
 
 if __name__ == "__main__":
     app.run(
