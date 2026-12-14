@@ -284,7 +284,6 @@ def test_ventes():
         },
         timeout=30
     )
-
         data = reponse.json()
 
     exclusions_ventes = [
@@ -293,7 +292,7 @@ def test_ventes():
         "mouvement seul"
     ]
 
-    data["items"] = [
+ data["items"] = [
         item for item in data.get("items", [])
         if not any(
             mot in item.get("title", "").lower()
