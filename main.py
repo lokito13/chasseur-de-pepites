@@ -276,7 +276,7 @@ def test_ventes():
         "https://api.compsapi.com/v1/sold",
         headers={"X-API-Key": cle},
         params={
-            "q": "Seiko 5Y91",
+            "q": "Seiko montre quartz vintage",
             "days": 1095,
             "site": "FR",
             "native_price": 1,
