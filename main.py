@@ -240,9 +240,9 @@ def test_montres():
 
         except requests.RequestException:
             return "Erreur de connexion à eBay."
-
+    annonces.sort(key=lambda x: x["cout_total"])
     return jsonify({
-        annonces.sort(key=lambda x: x["cout_total"])
+        
         "nombre_annonces": min(len(annonces), 10),
         "annonces": annonces[:10]
     })
