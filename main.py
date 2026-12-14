@@ -249,6 +249,21 @@ def test_montres():
     })
 
 
+@app.route("/test-compsapi")
+def test_compsapi():
+    cle = os.environ.get("COMPSAPI_KEY")
+
+    if not cle:
+        return "Clé CompsAPI introuvable dans Render."
+
+    reponse = requests.get(
+        "https://api.compsapi.com/v1/usage",
+        headers={"X-API-Key": cle},
+        timeout=20
+    )
+
+    return reponse.text, reponse.status_code
+
 if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
