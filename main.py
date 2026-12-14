@@ -5,6 +5,15 @@ import hashlib
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
+def calculer_rentabilite(cout_achat, prix_revente, frais_vente=0, autres_frais=0):
+    multiple = prix_revente / cout_achat if cout_achat > 0 else 0
+    benefice = prix_revente - cout_achat - frais_vente - autres_frais
+
+    return {
+        "multiple": round(multiple, 2),
+        "objectif_x4": multiple >= 4,
+        "benefice_net": round(benefice, 2)
+    }
 
 @app.route("/")
 def accueil():
