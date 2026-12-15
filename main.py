@@ -328,7 +328,72 @@ def chasse_catalogue():
                 continue
             bons.append(a)
             if ident not in ALERTES and envoyer_telegram(f"🔎 X{ratio:.2f} potentiel — contrôle obligatoire\n{a['titre']}\nAchat livré : {a['cout_total']} EUR\nRevente prudente : {v['prudent']} EUR ({v['nombre']} ventes)\nBénéfice estimé : {a['benefice_net_estime']} EUR\n{a['lien']}"): ALERTES.add(ident)
-    resultat=dict(version='moteur-v9',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},requetes_tentees=appels,references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==9 and v['nombre']>=3 for v in VALEURS.values()),a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
+    resultat=dict(version='moteur-v10',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},requetes_tentees=appels,references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==9 and v['nombre']>=3 for v in VALEURS.values()),a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
     print(resultat,flush=True); return jsonify(resultat)
 
+# Exécution autonome, désactivée par défaut.
+import json
+from pathlib import Path
+import fcntl
+ETAT = {'statut': 'desactive'}
+
+def sauvegarder(p, d):
+    tmp = p.with_suffix('.tmp')
+    with tmp.open('w') as f:
+        json.dump(d, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
+
+def cycle(p):
+    d = json.loads(p.read_text()) if p.exists() else {}
+    VALEURS.clear(); VALEURS.update(d.get('valeurs', {}))
+    ALERTES.clear(); ALERTES.update(d.get('alertes', []))
+    jour = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    used = int(d.get('used', 0)) if d.get('jour') == jour else 0
+    budget = max(0, min(5, 120-used))
+    os.environ['BUDGET_CHASSE'] = str(budget)
+    # Réserver les crédits avant les appels, y compris en cas de panne.
+    d.update(jour=jour, used=used+budget)
+    sauvegarder(p, d)
+    try:
+        with app.app_context():
+            r = chasse_catalogue()
+            if isinstance(r, tuple): raise RuntimeError('Echec eBay')
+            resultat = r.get_json()
+        d['used'] = used + min(budget, int(resultat['requetes_tentees']))
+        ETAT.update(statut='ok', dernier_resultat=resultat, credits_reserves=d['used'])
+    finally:
+        d.update(valeurs=VALEURS, alertes=sorted(ALERTES))
+        sauvegarder(p,d)
+
+def boucle_autonome():
+    dossier = Path(os.getenv('CATALOGUE_DIR','/var/data'))
+    try:
+        if not dossier.is_mount():
+            raise RuntimeError('Disque persistant non monte')
+        with (dossier/'chasseur.lock').open('a') as verrou:
+            fcntl.flock(verrou, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            while True:
+                debut = time.monotonic()
+                try: cycle(dossier/'catalogue.json')
+                except Exception as e:
+                    ETAT.update(statut='erreur', erreur=type(e).__name__)
+                    print('Erreur chasse autonome:', type(e).__name__, flush=True)
+                time.sleep(max(30,300-(time.monotonic()-debut)))
+    except Exception as e:
+        ETAT.update(statut='bloque', erreur=str(e))
+
+@app.route('/etat-chasseur')
+def etat_chasseur():
+    r = ETAT.get('dernier_resultat', {})
+    return jsonify(statut=ETAT['statut'], erreur=ETAT.get('erreur'),
+        credits_reserves=ETAT.get('credits_reserves'),
+        dernier_resultat={k:v for k,v in r.items() if k not in ('a_saisir','opportunites_a_etudier')},
+        alertes_x4=len(r.get('a_saisir',[])), a_etudier=len(r.get('opportunites_a_etudier',[])))
+
+if os.getenv('CHASSE_AUTONOME') == '1':
+    threading.Thread(target=boucle_autonome, daemon=True).start()
+
 if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.getenv('PORT','10000')))
+
