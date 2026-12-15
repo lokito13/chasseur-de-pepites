@@ -85,7 +85,7 @@ def rechercher_ventes_terminees(recherche):
     cle = os.getenv('COMPSAPI_KEY')
     if not cle: return None
     try:
-        r = requests.get('https://api.compsapi.com/v1/sold', headers={'X-API-Key':cle}, params=dict(q=recherche,days=1095,site='FR',native_price=1,best_offer=1,size=10), timeout=30)
+        r = requests.get('https://api.compsapi.com/v1/sold', headers={'X-API-Key':cle}, params=dict(q=recherche,days=1095,site='FR',native_price=1,best_offer=1,size=20), timeout=30)
         return r.json().get('items',[]) if r.ok else None
     except (requests.RequestException, ValueError): return None
 
@@ -242,7 +242,7 @@ def valeur_reference(brand,ref):
     try:
         u=requests.get('https://api.compsapi.com/v1/usage',headers={'X-API-Key':cle},timeout=10)
         u.raise_for_status(); d=u.json()
-        if int(d['monthly_used'])>=min(95,int(d['monthly_quota'])): return None
+        if int(d['monthly_used'])>=int(d['monthly_quota'])-50: return None
     except (requests.RequestException,ValueError,KeyError,TypeError): return None
     ventes=rechercher_ventes_terminees(brand+' '+ref)
     if ventes is None: return None
@@ -258,7 +258,7 @@ def valeur_reference(brand,ref):
         if v.get('native_price_estimated') is False: prix.append(p)
         else: estimes+=1
     prix.sort()
-    return dict(nombre=len(prix),prix=statistics.median(prix) if prix else None, prudent=prix[(len(prix)-1)//4] if prix else None,date=time.time(),estimes=estimes,version=6)
+    return dict(nombre=len(prix),prix=statistics.median(prix) if prix else None, prudent=prix[(len(prix)-1)//4] if prix else None,date=time.time(),estimes=estimes,version=7)
 
 @app.route('/lancer-chasse')
 def lancer_chasse(): return jsonify(message='Chasse reservee a GitHub Actions'),403
@@ -280,15 +280,18 @@ def chasse_catalogue():
             cat,b,r=k; cle=b.lower()+' '+r.upper(); groupes.setdefault(cle,[]).append((ident,a,b,r))
     # Les candidats réellement disponibles et peu coûteux passent avant les références théoriques.
     ordre=sorted(groupes,key=lambda k:min(x[1]['cout_total'] for x in groupes[k]))
+    appels=0
+    budget=max(0,min(15,int(os.getenv("BUDGET_CHASSE","0"))))
     for k in ordre:
+        if appels>=budget: break
         v=VALEURS.get(k)
-        if v and maintenant-v['date']<30*86400: continue
-        _,a,b,r=groupes[k][0]; v=valeur_reference(b,r)
+        if v and v.get('version')==7 and maintenant-v['date']<(30 if v.get('nombre',0)>=3 else 3)*86400: continue
+        _,a,b,r=groupes[k][0]; appels+=1; v=valeur_reference(b,r)
         if v is not None: VALEURS[k]=v
-        break
+        if v is None: break
     for k,g in groupes.items():
         v=VALEURS.get(k)
-        if not v or v.get('version')!=6 or maintenant-v['date']>30*86400 or not v.get('prudent'): continue
+        if not v or v.get('version')!=7 or maintenant-v['date']>30*86400 or not v.get('prudent'): continue
         for ident,a,b,r in g:
             ratio=v['prudent']/a['cout_total']
             if ratio<4: continue
@@ -300,7 +303,7 @@ def chasse_catalogue():
             if v['nombre']<3 or not a.get('benefice_net_estime') or a['benefice_net_estime']<=0: autres.append(a); continue
             bons.append(a)
             if ident not in ALERTES and envoyer_telegram(f"🔎 X{ratio:.2f} potentiel — contrôle obligatoire\n{a['titre']}\nAchat livré : {a['cout_total']} EUR\nRevente prudente : {v['prudent']} EUR ({v['nombre']} ventes)\nBénéfice estimé : {a['benefice_net_estime']} EUR\n{a['lien']}"): ALERTES.add(ident)
-    resultat=dict(version='moteur-v6',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==6 and v['nombre']>=3 for v in VALEURS.values()),a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
+    resultat=dict(version='moteur-v7',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},requetes_tentees=appels,references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==7 and v['nombre']>=3 for v in VALEURS.values()),a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
     print(resultat,flush=True); return jsonify(resultat)
 
 if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.getenv('PORT','10000')))
