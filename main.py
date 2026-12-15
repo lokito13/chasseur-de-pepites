@@ -214,60 +214,93 @@ CATALOGUE = [
  ('Argenterie','Christofle','Malmaison'), ('Antiquités','Daum','Nancy'),
  ('Montres','Seiko','7T92-0BB0'), ('Montres','Omega','168.005'),
 ]
-def identique(titre, brand, ref):
-    n = normaliser(titre)
-    return all(x in n.split() for x in normaliser(brand+' '+ref).split()) and not accessoire(titre) and not risque(titre) and not re.search(r'^(bracelet|cadran|mouvement|boitier|verre|boucle|notice|tete|piece detachee)\b',n)
+# V6 : recherche large puis calibration des candidats identifiables.
+import datetime
 
-def valeur_reference(brand, ref):
-    ventes = rechercher_ventes_terminees(brand+' '+ref)
+def identite(a):
+    n=normaliser(a['titre']); cat=a['categorie']
+    if risque(n) or accessoire(n) or re.search(r'^(bracelet|cadran|mouvement|boitier|verre|boucle|notice|tete|piece|boite)\b',n) and cat!='Collections': return None
+    if re.search(r'\b(sans moteur|sans mouvement|lot de pieces|compatible|replique|copie|vide|only|incomplete)\b',n): return None
+    if cat=='Montres':
+        b=marque(n); r=reference(a['titre'])
+        if len(b)==1 and r: return (cat,next(iter(b)),r)
+        for c,b,r in CATALOGUE:
+            if c==cat and identique(n,b,r): return c,b,r
+    if cat=='Jouets' and 'lego' in n.split():
+        r=re.search(r'\b(?:set |ref |lego )?(\d{4,5})\b',n)
+        if r and not re.search(r'\b(minifig|figurine|brique|piece|tete|notice|instruction|boite|vrac)\b',n): return cat,'lego',r.group(1)
+    return None
+
+def identique(titre, brand, ref):
+    n=normaliser(titre)
+    return brand.lower() in n.split() and (' '+normaliser(ref)+' ') in (' '+n+' ') and not accessoire(n) and not risque(n) and not re.search(r'\b(replica|replique|copie|compatible|incomplet|notice|instructions|minifig|figurine|boite vide|for parts)\b',n) and not re.search(r'^(bracelet|cadran|mouvement|boitier|verre|boucle|tete|piece)\b',n)
+
+def valeur_reference(brand,ref):
+    # Le workflow existant neutralise cette fonction après le premier appel quotidien.
+    cle=os.getenv('COMPSAPI_KEY')
+    if not cle: return None
+    try:
+        u=requests.get('https://api.compsapi.com/v1/usage',headers={'X-API-Key':cle},timeout=10)
+        u.raise_for_status(); d=u.json()
+        if int(d['monthly_used'])>=min(95,int(d['monthly_quota'])): return None
+    except (requests.RequestException,ValueError,KeyError,TypeError): return None
+    ventes=rechercher_ventes_terminees(brand+' '+ref)
     if ventes is None: return None
-    prix=[]; vus=set()
+    prix=[]; vus=set(); estimes=0
     for v in ventes:
-        ident=v.get('item_id')
-        if not ident or ident in vus or not identique(v.get('title',''),brand,ref): continue
-        if v.get('native_currency')!='EUR' or v.get('native_price_estimated') is not False: continue
+        i=v.get('item_id')
+        if not i or i in vus or not identique(v.get('title',''),brand,ref): continue
+        if v.get('native_currency')!='EUR': continue
         try: p=float(v['native_price'])
         except (KeyError,ValueError,TypeError): continue
         if not math.isfinite(p) or p<=0: continue
-        vus.add(ident); prix.append(p)
-    return dict(nombre=len(prix),prix=statistics.median(prix) if prix else None,date=time.time())
+        vus.add(i)
+        if v.get('native_price_estimated') is False: prix.append(p)
+        else: estimes+=1
+    prix.sort()
+    return dict(nombre=len(prix),prix=statistics.median(prix) if prix else None, prudent=prix[(len(prix)-1)//4] if prix else None,date=time.time(),estimes=estimes,version=6)
 
 @app.route('/lancer-chasse')
-def lancer_chasse():
-    return jsonify(message='Chasse automatique reservee a GitHub Actions'),403
+def lancer_chasse(): return jsonify(message='Chasse reservee a GitHub Actions'),403
 
 def chasse_catalogue():
     t,e=obtenir_jeton_ebay()
-    if not t: return jsonify(erreur=e),502
-    erreurs=[]; bons=[]; autres=[]; trouves=0; appels=0
-    maintenant=time.time()
-    for cat,brand,ref in CATALOGUE:
-        cle=brand+' '+ref
-        if cle in VALEURS and maintenant-VALEURS[cle]['date']<30*86400: continue
-        v=valeur_reference(brand,ref)
-        if v is not None: VALEURS[cle]=v; appels=1
-        break
-    for cat,brand,ref in CATALOGUE:
-        cle=brand+' '+ref; v=VALEURS.get(cle)
-        items=recherche_ebay(t,cle,20)
-        if items is None: erreurs.append(cle); continue
+    if not t: print({'erreur':e},flush=True); return jsonify(erreur=e),502
+    erreurs=[]; annonces={}; groupes={}; autres=[]; bons=[]; maintenant=time.time()
+    for cat,q in RECHERCHES:
+        items=recherche_ebay(t,q,50)
+        if items is None: erreurs.append(q); continue
         for i in items:
             a=convertir(i,cat)
-            if not a or not identique(a['titre'],brand,ref): continue
-            trouves+=1
-            if not v or maintenant-v['date']>30*86400 or not v['prix']: continue
-            ratio=v['prix']/a['cout_total']
+            if not a: continue
+            ident=i.get('itemId') or a['lien']; annonces[ident]=a
+    for ident,a in annonces.items():
+        k=identite(a)
+        if k:
+            cat,b,r=k; cle=b.lower()+' '+r.upper(); groupes.setdefault(cle,[]).append((ident,a,b,r))
+    # Les candidats réellement disponibles et peu coûteux passent avant les références théoriques.
+    ordre=sorted(groupes,key=lambda k:min(x[1]['cout_total'] for x in groupes[k]))
+    for k in ordre:
+        v=VALEURS.get(k)
+        if v and maintenant-v['date']<30*86400: continue
+        _,a,b,r=groupes[k][0]; v=valeur_reference(b,r)
+        if v is not None: VALEURS[k]=v
+        break
+    for k,g in groupes.items():
+        v=VALEURS.get(k)
+        if not v or v.get('version')!=6 or maintenant-v['date']>30*86400 or not v.get('prudent'): continue
+        for ident,a,b,r in g:
+            ratio=v['prudent']/a['cout_total']
             if ratio<4: continue
-            ident=i.get('itemId') or a['lien']
-            if ident in ALERTES: continue
-            # Les familles non exactes et les faibles echantillons restent a verifier.
-            solide=cat=='Montres' and v['nombre']>=3
-            a.update(multiple=round(ratio,2),nombre_comparables=v['nombre'],prix_revente_median=v['prix'],verification_manuelle_requise=True)
-            (bons if solide else autres).append(a)
-            if solide and envoyer_telegram(f"X{ratio:.2f} potentiel — verifier etat et authenticite\n{a['titre']}\nAchat livre : {a['cout_total']} EUR\nMediane : {v['prix']:.2f} EUR ({v['nombre']} ventes)\n{a['lien']}"):
-                ALERTES.add(ident)
-    resultat=dict(version='moteur-v5',annonces_trouvees=trouves,references_en_cache=len(VALEURS),references_validees=sum(v['nombre']>=3 for v in VALEURS.values()),a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
-    print(resultat,flush=True)
-    return jsonify(resultat)
+            a.update(multiple=round(ratio,2),prix_revente_prudent=v['prudent'],prix_revente_median=v['prix'],nombre_comparables=v['nombre'],verification_manuelle_requise=True)
+            try:
+                taux=float(os.getenv('FRAIS_VENTE_TAUX','15')); frais=float(os.getenv('AUTRES_FRAIS','0'))
+                a['benefice_net_estime']=round(v['prudent']*(1-taux/100)-a['cout_total']-frais,2)
+            except ValueError: a['benefice_net_estime']=None
+            if v['nombre']<3 or not a.get('benefice_net_estime') or a['benefice_net_estime']<=0: autres.append(a); continue
+            bons.append(a)
+            if ident not in ALERTES and envoyer_telegram(f"🔎 X{ratio:.2f} potentiel — contrôle obligatoire\n{a['titre']}\nAchat livré : {a['cout_total']} EUR\nRevente prudente : {v['prudent']} EUR ({v['nombre']} ventes)\nBénéfice estimé : {a['benefice_net_estime']} EUR\n{a['lien']}"): ALERTES.add(ident)
+    resultat=dict(version='moteur-v6',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==6 and v['nombre']>=3 for v in VALEURS.values()),a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
+    print(resultat,flush=True); return jsonify(resultat)
 
 if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.getenv('PORT','10000')))
