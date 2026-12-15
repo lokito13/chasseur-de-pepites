@@ -311,7 +311,7 @@ def chasse_catalogue():
         if v is None: break
     for k,g in groupes.items():
         v=VALEURS.get(k)
-        if not v or v.get('version')!=9 or maintenant-v['date']>30*86400 or not v.get('prudent'): continue
+        if not v or v.get('version')!=9 or maintenant-v['date']>30*86400 or not v.get('prudent') or v['nombre']+v.get('estimes',0)<3: continue
         for ident,a,b,r in g:
             ratio=v['prudent']/a['cout_total']
             if ratio<4: continue
@@ -328,7 +328,7 @@ def chasse_catalogue():
                 continue
             bons.append(a)
             if ident not in ALERTES and envoyer_telegram(f"🔎 X{ratio:.2f} potentiel — contrôle obligatoire\n{a['titre']}\nAchat livré : {a['cout_total']} EUR\nRevente prudente : {v['prudent']} EUR ({v['nombre']} ventes)\nBénéfice estimé : {a['benefice_net_estime']} EUR\n{a['lien']}"): ALERTES.add(ident)
-    resultat=dict(version='moteur-v10',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},requetes_tentees=appels,references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==9 and v['nombre']>=3 for v in VALEURS.values()),a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
+    resultat=dict(version='moteur-v11',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},requetes_tentees=appels,references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==9 and v['nombre']>=3 for v in VALEURS.values()),references_estimables=sum(v.get('version')==9 and v.get('nombre',0)+v.get('estimes',0)>=3 and bool(v.get('prudent')) for v in VALEURS.values()), references_sans_prix=sum(not v.get('prudent') for v in VALEURS.values()), a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
     print(resultat,flush=True); return jsonify(resultat)
 
 # Exécution autonome, désactivée par défaut.
@@ -351,7 +351,7 @@ def cycle(p):
     ALERTES.clear(); ALERTES.update(d.get('alertes', []))
     jour = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     used = int(d.get('used', 0)) if d.get('jour') == jour else 0
-    budget = max(0, min(5, 120-used))
+    budget = max(0, min(3, 30-used))
     os.environ['BUDGET_CHASSE'] = str(budget)
     # Réserver les crédits avant les appels, y compris en cas de panne.
     d.update(jour=jour, used=used+budget)
@@ -362,7 +362,7 @@ def cycle(p):
             if isinstance(r, tuple): raise RuntimeError('Echec eBay')
             resultat = r.get_json()
         d['used'] = used + min(budget, int(resultat['requetes_tentees']))
-        ETAT.update(statut='ok', dernier_resultat=resultat, credits_reserves=d['used'])
+        ETAT.update(statut='ok', erreur=None, dernier_resultat=resultat, credits_reserves=d['used'], dernier_cycle=time.time())
     finally:
         d.update(valeurs=VALEURS, alertes=sorted(ALERTES))
         sauvegarder(p,d)
@@ -380,15 +380,22 @@ def boucle_autonome():
                 except Exception as e:
                     ETAT.update(statut='erreur', erreur=type(e).__name__)
                     print('Erreur chasse autonome:', type(e).__name__, flush=True)
+                sauvegarder(dossier/'etat.json', ETAT)
                 time.sleep(max(30,300-(time.monotonic()-debut)))
     except Exception as e:
         ETAT.update(statut='bloque', erreur=str(e))
 
 @app.route('/etat-chasseur')
 def etat_chasseur():
-    r = ETAT.get('dernier_resultat', {})
-    return jsonify(statut=ETAT['statut'], erreur=ETAT.get('erreur'),
-        credits_reserves=ETAT.get('credits_reserves'),
+    etat = dict(ETAT)
+    try:
+        etat = json.loads((Path(os.getenv('CATALOGUE_DIR','/var/data'))/'etat.json').read_text())
+    except (OSError, ValueError): pass
+    r = etat.get('dernier_resultat', {})
+    statut = 'desactive' if os.getenv('CHASSE_AUTONOME') != '1' else etat.get('statut','demarrage')
+    if statut == 'ok' and time.time()-etat.get('dernier_cycle',0)>900: statut='retard'
+    return jsonify(statut=statut, erreur=etat.get('erreur'), dernier_cycle=etat.get('dernier_cycle'),
+        credits_reserves=etat.get('credits_reserves'),
         dernier_resultat={k:v for k,v in r.items() if k not in ('a_saisir','opportunites_a_etudier')},
         alertes_x4=len(r.get('a_saisir',[])), a_etudier=len(r.get('opportunites_a_etudier',[])))
 
