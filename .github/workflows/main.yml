@@ -1,21 +1,17 @@
 name: Chasseur de pepites
-
 on:
   workflow_dispatch:
   schedule:
     - cron: '7,22,37,52 * * * *'
-
 permissions:
   contents: read
-
 concurrency:
   group: chasseur
   cancel-in-progress: false
-
 jobs:
   chasse:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,8 +21,8 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: catalogue.json
-          key: catalogue-${{ github.run_id }}
-          restore-keys: catalogue-
+          key: catalogue-v7-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: catalogue-v7-
       - name: Recherche
         env:
           COMPSAPI_KEY: ${{ secrets.COMPSAPI_KEY }}
@@ -36,32 +32,29 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           python - <<'PY'
-          import main
-          import json
-          import time
+          import main, json, os
           from pathlib import Path
-          from datetime import date, timezone, datetime
-
-          p = Path("catalogue.json")
-          if p.exists():
-              d = json.loads(p.read_text())
-          else:
-              d = {"valeurs": {}, "alertes": [], "jour": ""}
-          main.VALEURS.update(d["valeurs"])
-          main.ALERTES.update(d["alertes"])
+          from datetime import datetime, timezone
+          p = Path('catalogue.json')
+          d = json.loads(p.read_text()) if p.exists() else {}
+          main.VALEURS.update(d.get('valeurs', {}))
+          main.ALERTES.update(d.get('alertes', []))
           jour = datetime.now(timezone.utc).date().isoformat()
-          if d["jour"] == jour:
-              main.valeur_reference = lambda *a: None
-          else:
-              d["jour"] = jour
-          with main.app.app_context():
-              resultat = main.chasse_catalogue()
-              print(resultat)
-          d["valeurs"] = main.VALEURS
-          d["alertes"] = list(main.ALERTES)
-          p.write_text(json.dumps(d))
+          used = d.get('used', 0) if d.get('jour') == jour else 0
+          budget = max(0, min(15, 120-used))
+          os.environ['BUDGET_CHASSE'] = str(budget)
+          try:
+              with main.app.app_context():
+                  r = main.chasse_catalogue()
+                  if isinstance(r, tuple):
+                      raise RuntimeError('Echec recherche eBay')
+                  data = r.get_json()
+                  print(json.dumps(data, ensure_ascii=False))
+          finally:
+              p.write_text(json.dumps(dict(valeurs=main.VALEURS, alertes=list(main.ALERTES), jour=jour, used=used+budget)))
           PY
       - uses: actions/cache/save@v4
+        if: always()
         with:
           path: catalogue.json
-          key: catalogue-${{ github.run_id }}
+          key: catalogue-v7-${{ github.run_id }}-${{ github.run_attempt }}
