@@ -246,19 +246,25 @@ def valeur_reference(brand,ref):
     except (requests.RequestException,ValueError,KeyError,TypeError): return None
     ventes=rechercher_ventes_terminees(brand+' '+ref)
     if ventes is None: return None
-    prix=[]; vus=set(); estimes=0
+    prix=[]; approximatifs=[]; vus=set()
+    diagnostic=dict(recues=len(ventes),identite=0,devise=0,prix_invalide=0,doublon=0)
     for v in ventes:
         i=v.get('item_id')
-        if not i or i in vus or not identique(v.get('title',''),brand,ref): continue
-        if v.get('native_currency')!='EUR': continue
+        if not i or i in vus: diagnostic['doublon']+=1; continue
+        if not identique(v.get('title',''),brand,ref): diagnostic['identite']+=1; continue
+        if v.get('native_currency')!='EUR': diagnostic['devise']+=1; continue
         try: p=float(v['native_price'])
-        except (KeyError,ValueError,TypeError): continue
-        if not math.isfinite(p) or p<=0: continue
+        except (KeyError,ValueError,TypeError): diagnostic['prix_invalide']+=1; continue
+        if not math.isfinite(p) or p<=0: diagnostic['prix_invalide']+=1; continue
         vus.add(i)
         if v.get('native_price_estimated') is False: prix.append(p)
-        else: estimes+=1
-    prix.sort()
-    return dict(nombre=len(prix),prix=statistics.median(prix) if prix else None, prudent=prix[(len(prix)-1)//4] if prix else None,date=time.time(),estimes=estimes,version=7)
+        else: approximatifs.append(p)
+    prix.sort(); approximatifs.sort()
+    base=prix if len(prix)>=3 else sorted(prix+approximatifs)
+    prudent=base[(len(base)-1)//4] if base else None
+    if prudent is not None and len(prix)<3: prudent*=0.8
+    print(dict(reference=brand+' '+ref,diagnostic=diagnostic,prix_directs=prix,prix_estimes=approximatifs,exemples=[v.get('title','') for v in ventes[:3]]),flush=True)
+    return dict(nombre=len(prix),prix=statistics.median(base) if base else None,prudent=prudent,date=time.time(),estimes=len(approximatifs),version=8,diagnostic=diagnostic)
 
 @app.route('/lancer-chasse')
 def lancer_chasse(): return jsonify(message='Chasse reservee a GitHub Actions'),403
@@ -279,23 +285,23 @@ def chasse_catalogue():
         if k:
             cat,b,r=k; cle=b.lower()+' '+r.upper(); groupes.setdefault(cle,[]).append((ident,a,b,r))
     # Les candidats réellement disponibles et peu coûteux passent avant les références théoriques.
-    ordre=sorted(groupes,key=lambda k:min(x[1]['cout_total'] for x in groupes[k]))
+    ordre=sorted(groupes,key=lambda k:(not any(x[2].lower() in ('omega','longines','seiko','lego','cartier','zenith') for x in groupes[k]),-len(groupes[k]),min(x[1]['cout_total'] for x in groupes[k])))
     appels=0
-    budget=max(0,min(15,int(os.getenv("BUDGET_CHASSE","0"))))
+    budget=max(0,min(5,int(os.getenv("BUDGET_CHASSE","0"))))
     for k in ordre:
         if appels>=budget: break
         v=VALEURS.get(k)
-        if v and v.get('version')==7 and maintenant-v['date']<(30 if v.get('nombre',0)>=3 else 3)*86400: continue
+        if v and v.get('version')==8 and maintenant-v['date']<(30 if v.get('nombre',0)>=3 else 3)*86400: continue
         _,a,b,r=groupes[k][0]; appels+=1; v=valeur_reference(b,r)
         if v is not None: VALEURS[k]=v
         if v is None: break
     for k,g in groupes.items():
         v=VALEURS.get(k)
-        if not v or v.get('version')!=7 or maintenant-v['date']>30*86400 or not v.get('prudent'): continue
+        if not v or v.get('version')!=8 or maintenant-v['date']>30*86400 or not v.get('prudent'): continue
         for ident,a,b,r in g:
             ratio=v['prudent']/a['cout_total']
             if ratio<4: continue
-            a.update(multiple=round(ratio,2),prix_revente_prudent=v['prudent'],prix_revente_median=v['prix'],nombre_comparables=v['nombre'],verification_manuelle_requise=True)
+            a.update(multiple=round(ratio,2),prix_revente_prudent=v['prudent'],prix_revente_median=v['prix'],nombre_comparables=v['nombre']+v.get('estimes',0),comparables_non_estimes=v['nombre'],verification_manuelle_requise=True)
             try:
                 taux=float(os.getenv('FRAIS_VENTE_TAUX','15')); frais=float(os.getenv('AUTRES_FRAIS','0'))
                 a['benefice_net_estime']=round(v['prudent']*(1-taux/100)-a['cout_total']-frais,2)
@@ -303,7 +309,7 @@ def chasse_catalogue():
             if v['nombre']<3 or not a.get('benefice_net_estime') or a['benefice_net_estime']<=0: autres.append(a); continue
             bons.append(a)
             if ident not in ALERTES and envoyer_telegram(f"🔎 X{ratio:.2f} potentiel — contrôle obligatoire\n{a['titre']}\nAchat livré : {a['cout_total']} EUR\nRevente prudente : {v['prudent']} EUR ({v['nombre']} ventes)\nBénéfice estimé : {a['benefice_net_estime']} EUR\n{a['lien']}"): ALERTES.add(ident)
-    resultat=dict(version='moteur-v7',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},requetes_tentees=appels,references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==7 and v['nombre']>=3 for v in VALEURS.values()),a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
+    resultat=dict(version='moteur-v8',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},requetes_tentees=appels,references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==8 and v['nombre']>=3 for v in VALEURS.values()),a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
     print(resultat,flush=True); return jsonify(resultat)
 
 if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.getenv('PORT','10000')))
