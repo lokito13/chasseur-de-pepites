@@ -212,7 +212,7 @@ CATALOGUE = [
  ('Tableaux','Vasarely','serigraphie'), ('Collections','France','5 francs semeuse argent'),
  ('Montres','Omega','166.010'), ('Jouets','Lego','6285'),
  ('Argenterie','Christofle','Malmaison'), ('Antiquités','Daum','Nancy'),
- ('Montres','Seiko','7T92-0BB0'), ('Montres','Omega','168.005'),
+ ('Argenterie','Christofle','Rubans'), ('Antiquités','Baccarat','Massena'), ('Tableaux','Buffet','lithographie'), ('Collections','France','10 francs hercule argent'), ('Montres','Seiko','7T92-0BB0'), ('Montres','Omega','168.005'),
 ]
 # V6 : recherche large puis calibration des candidats identifiables.
 import datetime
@@ -228,11 +228,17 @@ def identite(a):
             if c==cat and identique(n,b,r): return c,b,r
     if cat=='Jouets' and 'lego' in n.split():
         r=re.search(r'\b(?:set |ref |lego )?(\d{4,5})\b',n)
-        if r and not re.search(r'\b(minifig|figurine|brique|piece|tete|notice|instruction|boite|vrac)\b',n): return cat,'lego',r.group(1)
+        if r and re.search(r'\b(set|complet|scelle|construction|boite)\b',n) and not lego_piece(n): return cat,'lego',r.group(1)
+    for c,b,r in CATALOGUE:
+        if c==cat and identique(n,b,r): return c,b,r
     return None
+
+def lego_piece(n):
+    return bool(re.search(r'\b(minifig\w*|figurine\w*|brique\w*|piece\w*|tete|notice|instructions?|vrac|liftarm|axe|axle|bras|boite vide|sticker\w*|autocollant\w*)\b',n))
 
 def identique(titre, brand, ref):
     n=normaliser(titre)
+    if brand.lower()=='lego' and lego_piece(n): return False
     return brand.lower() in n.split() and (' '+normaliser(ref)+' ') in (' '+n+' ') and not accessoire(n) and not risque(n) and not re.search(r'\b(replica|replique|copie|compatible|incomplet|notice|instructions|minifig|figurine|boite vide|for parts)\b',n) and not re.search(r'^(bracelet|cadran|mouvement|boitier|verre|boucle|tete|piece)\b',n)
 
 def valeur_reference(brand,ref):
@@ -264,7 +270,7 @@ def valeur_reference(brand,ref):
     prudent=base[(len(base)-1)//4] if base else None
     if prudent is not None and len(prix)<3: prudent*=0.8
     print(dict(reference=brand+' '+ref,diagnostic=diagnostic,prix_directs=prix,prix_estimes=approximatifs,exemples=[v.get('title','') for v in ventes[:3]]),flush=True)
-    return dict(nombre=len(prix),prix=statistics.median(base) if base else None,prudent=prudent,date=time.time(),estimes=len(approximatifs),version=8,diagnostic=diagnostic)
+    return dict(nombre=len(prix),prix=statistics.median(base) if base else None,prudent=prudent,date=time.time(),estimes=len(approximatifs),version=9,diagnostic=diagnostic)
 
 @app.route('/lancer-chasse')
 def lancer_chasse(): return jsonify(message='Chasse reservee a GitHub Actions'),403
@@ -286,18 +292,26 @@ def chasse_catalogue():
             cat,b,r=k; cle=b.lower()+' '+r.upper(); groupes.setdefault(cle,[]).append((ident,a,b,r))
     # Les candidats réellement disponibles et peu coûteux passent avant les références théoriques.
     ordre=sorted(groupes,key=lambda k:(not any(x[2].lower() in ('omega','longines','seiko','lego','cartier','zenith') for x in groupes[k]),-len(groupes[k]),min(x[1]['cout_total'] for x in groupes[k])))
+    # Tour de rôle entre catégories, puis priorité aux références reconnues.
+    files={c:[] for c in CLES}
+    for k in ordre:
+        files[groupes[k][0][1]['categorie']].append(k)
+    ordre=[]
+    while any(files.values()):
+        for f in files.values():
+            if f: ordre.append(f.pop(0))
     appels=0
-    budget=max(0,min(5,int(os.getenv("BUDGET_CHASSE","0"))))
+    budget=max(0,min(15,int(os.getenv("BUDGET_CHASSE","0"))))
     for k in ordre:
         if appels>=budget: break
         v=VALEURS.get(k)
-        if v and v.get('version')==8 and maintenant-v['date']<(30 if v.get('nombre',0)>=3 else 3)*86400: continue
+        if v and v.get('version')==9 and maintenant-v['date']<(30 if v.get('nombre',0)>=3 else 3)*86400: continue
         _,a,b,r=groupes[k][0]; appels+=1; v=valeur_reference(b,r)
         if v is not None: VALEURS[k]=v
         if v is None: break
     for k,g in groupes.items():
         v=VALEURS.get(k)
-        if not v or v.get('version')!=8 or maintenant-v['date']>30*86400 or not v.get('prudent'): continue
+        if not v or v.get('version')!=9 or maintenant-v['date']>30*86400 or not v.get('prudent'): continue
         for ident,a,b,r in g:
             ratio=v['prudent']/a['cout_total']
             if ratio<4: continue
@@ -306,10 +320,15 @@ def chasse_catalogue():
                 taux=float(os.getenv('FRAIS_VENTE_TAUX','15')); frais=float(os.getenv('AUTRES_FRAIS','0'))
                 a['benefice_net_estime']=round(v['prudent']*(1-taux/100)-a['cout_total']-frais,2)
             except ValueError: a['benefice_net_estime']=None
-            if v['nombre']<3 or not a.get('benefice_net_estime') or a['benefice_net_estime']<=0: autres.append(a); continue
+            if not a.get('benefice_net_estime') or a['benefice_net_estime']<=0: continue
+            if v['nombre']<3 or a['categorie'] not in ('Montres','Jouets'):
+                autres.append(a)
+                if a['nombre_comparables']>=3 and a['benefice_net_estime']>=20 and ident not in ALERTES:
+                    if envoyer_telegram(f"🟠 À ÉTUDIER — x{ratio:.2f} indicatif, prix estimés ou modèle à vérifier\n{a['titre']}\nAchat livré : {a['cout_total']} EUR\nRevente prudente : {v['prudent']:.2f} EUR\n{a['nombre_comparables']} comparables — vérifier état, authenticité et modèle exact\n{a['lien']}"): ALERTES.add(ident)
+                continue
             bons.append(a)
             if ident not in ALERTES and envoyer_telegram(f"🔎 X{ratio:.2f} potentiel — contrôle obligatoire\n{a['titre']}\nAchat livré : {a['cout_total']} EUR\nRevente prudente : {v['prudent']} EUR ({v['nombre']} ventes)\nBénéfice estimé : {a['benefice_net_estime']} EUR\n{a['lien']}"): ALERTES.add(ident)
-    resultat=dict(version='moteur-v8',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},requetes_tentees=appels,references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==8 and v['nombre']>=3 for v in VALEURS.values()),a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
+    resultat=dict(version='moteur-v9',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},requetes_tentees=appels,references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==9 and v['nombre']>=3 for v in VALEURS.values()),a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
     print(resultat,flush=True); return jsonify(resultat)
 
 if __name__=='__main__': app.run(host='0.0.0.0',port=int(os.getenv('PORT','10000')))
