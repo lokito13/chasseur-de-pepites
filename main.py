@@ -39,6 +39,11 @@ def score(a):
     t=a['titre']; c=a['cout_total']
     return 12*bool(reference(t))+5*bool(marque(t))+min(len(mots(t)),5)+4*(c<=30)-4*(a['livraison']>c*.45)-5*risque(t)
 
+def prix_natif_direct(vente):
+    # CompsAPI omet le champ pour un prix lu dans l’annonce.
+    return vente.get('native_price_estimated', False) is False
+
+
 def analyser(a, rechercher):
     t=a['titre']; cat=a['categorie']; ref=reference(t); brands=marque(t)
     termes=mots(t)
@@ -62,7 +67,7 @@ def analyser(a, rechercher):
         try: p=float(v.get('native_price'))
         except (ValueError,TypeError): continue
         if not math.isfinite(p) or p<=0: continue
-        (estimes if v.get('native_price_estimated') is not False else fiables).append(p)
+        (estimes if not prix_natif_direct(v) else fiables).append(p)
     prix=statistics.median(fiables or estimes) if fiables or estimes else None
     cout=a['cout_total']; multiple=prix/cout if prix is not None and cout>0 else None
     # Une correspondance textuelle seule ne confirme ni authenticite ni etat.
@@ -205,6 +210,7 @@ import threading
 import time
 VERROU = threading.Lock()
 VALEURS = {}
+VERSION_ESTIMATION = 10
 ALERTES = set()
 CATALOGUE = [
  ('Montres','Seiko','7T34-6A00'), ('Jouets','Lego','60007'),
@@ -263,14 +269,14 @@ def valeur_reference(brand,ref):
         except (KeyError,ValueError,TypeError): diagnostic['prix_invalide']+=1; continue
         if not math.isfinite(p) or p<=0: diagnostic['prix_invalide']+=1; continue
         vus.add(i)
-        if v.get('native_price_estimated') is False: prix.append(p)
+        if prix_natif_direct(v): prix.append(p)
         else: approximatifs.append(p)
     prix.sort(); approximatifs.sort()
     base=prix if len(prix)>=3 else sorted(prix+approximatifs)
     prudent=base[(len(base)-1)//4] if base else None
     if prudent is not None and len(prix)<3: prudent*=0.8
     print(dict(reference=brand+' '+ref,diagnostic=diagnostic,prix_directs=prix,prix_estimes=approximatifs,exemples=[v.get('title','') for v in ventes[:3]]),flush=True)
-    return dict(nombre=len(prix),prix=statistics.median(base) if base else None,prudent=prudent,date=time.time(),estimes=len(approximatifs),version=9,diagnostic=diagnostic)
+    return dict(nombre=len(prix),prix=statistics.median(base) if base else None,prudent=prudent,date=time.time(),estimes=len(approximatifs),version=VERSION_ESTIMATION,diagnostic=diagnostic)
 
 @app.route('/lancer-chasse')
 def lancer_chasse(): return jsonify(message='Chasse reservee a GitHub Actions'),403
@@ -305,13 +311,13 @@ def chasse_catalogue():
     for k in ordre:
         if appels>=budget: break
         v=VALEURS.get(k)
-        if v and v.get('version')==9 and maintenant-v['date']<(30 if v.get('nombre',0)>=3 else 3)*86400: continue
+        if v and v.get('version')==VERSION_ESTIMATION and maintenant-v['date']<(30 if v.get('nombre',0)>=3 else 3)*86400: continue
         _,a,b,r=groupes[k][0]; appels+=1; v=valeur_reference(b,r)
         if v is not None: VALEURS[k]=v
         if v is None: break
     for k,g in groupes.items():
         v=VALEURS.get(k)
-        if not v or v.get('version')!=9 or maintenant-v['date']>30*86400 or not v.get('prudent') or v['nombre']+v.get('estimes',0)<3: continue
+        if not v or v.get('version')!=VERSION_ESTIMATION or maintenant-v['date']>30*86400 or not v.get('prudent') or v['nombre']+v.get('estimes',0)<3: continue
         for ident,a,b,r in g:
             ratio=v['prudent']/a['cout_total']
             if ratio<4: continue
@@ -328,7 +334,7 @@ def chasse_catalogue():
                 continue
             bons.append(a)
             if ident not in ALERTES and envoyer_telegram(f"🔎 X{ratio:.2f} potentiel — contrôle obligatoire\n{a['titre']}\nAchat livré : {a['cout_total']} EUR\nRevente prudente : {v['prudent']} EUR ({v['nombre']} ventes)\nBénéfice estimé : {a['benefice_net_estime']} EUR\n{a['lien']}"): ALERTES.add(ident)
-    resultat=dict(version='moteur-v11',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},requetes_tentees=appels,references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==9 and v['nombre']>=3 for v in VALEURS.values()),references_estimables=sum(v.get('version')==9 and v.get('nombre',0)+v.get('estimes',0)>=3 and bool(v.get('prudent')) for v in VALEURS.values()), references_sans_prix=sum(not v.get('prudent') for v in VALEURS.values()), a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
+    resultat=dict(version='moteur-v11.1',annonces_trouvees=len(annonces),categories={c:sum(a['categorie']==c for a in annonces.values()) for c in CLES},requetes_tentees=appels,references_identifiees=len(groupes),references_en_cache=len(VALEURS),references_validees=sum(v.get('version')==VERSION_ESTIMATION and v['nombre']>=3 for v in VALEURS.values()),references_estimables=sum(v.get('version')==VERSION_ESTIMATION and v.get('nombre',0)+v.get('estimes',0)>=3 and bool(v.get('prudent')) for v in VALEURS.values()), references_sans_prix=sum(not v.get('prudent') for v in VALEURS.values()), a_saisir=bons,opportunites_a_etudier=autres,erreurs=erreurs)
     print(resultat,flush=True); return jsonify(resultat)
 
 # Exécution autonome, désactivée par défaut.
